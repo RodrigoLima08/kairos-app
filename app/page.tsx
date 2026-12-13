@@ -7,14 +7,33 @@ interface Pedido {
   id: string; cliente_nome: string; cliente_telefone: string; produto: string;
   quantidade: number; valor: number; status: string; observacao: string; created_at: string;
 }
-interface Estoque { id: string; produto: string; quantidade: number; preco_custo: number; preco_venda: number; }
+interface Item {
+  id: string; produto: string; quantidade: number; preco_custo: number; preco_venda: number; estoque_minimo: number | null;
+}
+interface Perda {
+  id: string; produto_nome: string; quantidade: number; motivo: string;
+  custo_unitario: number; observacao: string | null; created_at: string;
+}
+type Aba = "pedidos" | "estoque" | "perdas" | "financeiro";
+type Form = "pedido" | "estoque" | "perda" | null;
 
 const STATUS_CORES: { [key: string]: string } = {
   aguardando: "#c8a96e", producao: "#5b8a6b", pronto: "#7ab648", entregue: "#888", cancelado: "#c0392b",
 };
 const STATUS_LISTA = ["aguardando", "producao", "pronto", "entregue", "cancelado"];
-const formatBRL = (v: number) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v);
-const VERDE = "#5b8a6b", VERDE_CLARO = "#7aaa8a", FUNDO = "#0d1a13", CARD = "#132018", BORDA = "#1e3028";
+const MOTIVOS = ["Erro de impressao", "Erro de sublimacao", "Arte errada", "Quebra no transporte", "Defeito do fornecedor", "Outro"];
+const ABAS: [Aba, string][] = [["pedidos", "📦 Pedidos"], ["estoque", "🗃️ Estoque"], ["perdas", "⚠️ Perdas"], ["financeiro", "💰 Financeiro"]];
+
+const PEDIDO_VAZIO = { cliente_nome: "", cliente_telefone: "", produto: "", quantidade: "1", valor: "", observacao: "" };
+const ITEM_VAZIO = { produto: "", quantidade: "", preco_custo: "", preco_venda: "", estoque_minimo: "5" };
+const PERDA_VAZIA = { produto_id: "", quantidade: "1", motivo: MOTIVOS[0], observacao: "" };
+
+const VERDE = "#5b8a6b", VERDE_CLARO = "#7aaa8a", FUNDO = "#0d1a13", CARD = "#132018", BORDA = "#1e3028", VERMELHO = "#c0392b";
+const brl = (v: number) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v);
+const noMes = (iso: string) => { const d = new Date(iso), h = new Date(); return d.getMonth() === h.getMonth() && d.getFullYear() === h.getFullYear(); };
+const soma = (lista: number[]) => lista.reduce((a, b) => a + b, 0);
+const custoPerda = (l: Perda) => l.quantidade * l.custo_unitario;
+const limite = (i: Item) => i.estoque_minimo ?? 5;
 
 const s: { [key: string]: React.CSSProperties } = {
   root: { minHeight: "100vh", background: FUNDO, fontFamily: "'Georgia', serif", color: "#fff", padding: "24px 16px 48px" },
@@ -23,146 +42,170 @@ const s: { [key: string]: React.CSSProperties } = {
   tag: { fontSize: "11px", letterSpacing: "3px", color: VERDE_CLARO, textTransform: "uppercase", marginBottom: "4px", fontFamily: "sans-serif" },
   title: { fontSize: "22px", fontWeight: "700", color: "#fff", margin: 0 },
   subtitle: { fontSize: "12px", color: VERDE_CLARO, margin: "2px 0 0", fontFamily: "sans-serif", fontStyle: "italic" },
-  logoutBtn: { background: "transparent", border: `1px solid ${BORDA}`, color: "#888", borderRadius: "8px", padding: "8px 16px", fontSize: "12px", cursor: "pointer", fontFamily: "sans-serif" },
-  tabs: { display: "flex", gap: "8px", marginBottom: "24px" },
-  tab: { flex: 1, padding: "10px 8px", borderRadius: "10px", cursor: "pointer", fontSize: "12px", fontFamily: "sans-serif", fontWeight: "600" },
-  statsRow: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", marginBottom: "20px" },
-  statCard: { background: CARD, border: `2px solid ${BORDA}`, borderRadius: "12px", padding: "14px 12px", textAlign: "center" },
+  sair: { background: "transparent", border: `1px solid ${BORDA}`, color: "#888", borderRadius: "8px", padding: "8px 16px", fontSize: "12px", cursor: "pointer", fontFamily: "sans-serif" },
+  tabs: { display: "flex", gap: "6px", marginBottom: "24px" },
+  tab: { flex: 1, padding: "10px 4px", borderRadius: "10px", cursor: "pointer", fontSize: "11px", fontFamily: "sans-serif", fontWeight: "600" },
+  stats: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", marginBottom: "20px" },
+  stat: { background: CARD, border: `2px solid ${BORDA}`, borderRadius: "12px", padding: "14px 12px", textAlign: "center" },
   statLabel: { fontSize: "10px", color: "#888", textTransform: "uppercase", letterSpacing: "1px", marginBottom: "6px", fontFamily: "sans-serif" },
-  statValue: { fontSize: "20px", fontWeight: "700", color: "#fff", margin: 0 },
+  statValue: { fontSize: "18px", fontWeight: "700", color: "#fff", margin: 0 },
   card: { background: CARD, border: `2px solid ${BORDA}`, borderRadius: "14px", padding: "20px", marginBottom: "16px" },
   label: { display: "block", fontSize: "11px", letterSpacing: "2px", color: VERDE_CLARO, textTransform: "uppercase", marginBottom: "6px", fontFamily: "sans-serif" },
   input: { width: "100%", background: FUNDO, border: `2px solid ${BORDA}`, borderRadius: "8px", padding: "12px 14px", color: "#fff", fontSize: "14px", outline: "none", boxSizing: "border-box", fontFamily: "sans-serif", marginBottom: "16px" },
-  btnPrimary: { width: "100%", background: VERDE, color: "#fff", border: "none", borderRadius: "10px", padding: "14px", fontSize: "14px", fontWeight: "700", cursor: "pointer", fontFamily: "sans-serif" },
+  btn: { width: "100%", background: VERDE, color: "#fff", border: "none", borderRadius: "10px", padding: "14px", fontSize: "14px", fontWeight: "700", cursor: "pointer", fontFamily: "sans-serif" },
   filtros: { display: "flex", gap: "8px", marginBottom: "16px", flexWrap: "wrap" },
-  filtroBtn: { padding: "8px 12px", borderRadius: "8px", cursor: "pointer", fontSize: "12px", fontFamily: "sans-serif", fontWeight: "600" },
-  itemCard: { background: CARD, border: `2px solid ${BORDA}`, borderRadius: "14px", padding: "16px", marginBottom: "12px" },
-  itemHeader: { display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "10px" },
+  chip: { padding: "8px 12px", borderRadius: "8px", cursor: "pointer", fontSize: "12px", fontFamily: "sans-serif", fontWeight: "600" },
+  item: { background: CARD, border: `2px solid ${BORDA}`, borderRadius: "14px", padding: "16px", marginBottom: "12px" },
+  itemHead: { display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "10px", gap: "8px" },
   itemTitle: { fontSize: "15px", fontWeight: "700", color: "#fff", margin: "0 0 4px" },
   itemSub: { fontSize: "12px", color: "#888", margin: 0, fontFamily: "sans-serif" },
-  itemInfo: { fontSize: "13px", color: "#ccc", margin: "0 0 6px", fontFamily: "sans-serif" },
+  info: { fontSize: "13px", color: "#ccc", margin: "0 0 6px", fontFamily: "sans-serif" },
   badge: { fontSize: "11px", fontWeight: "700", padding: "4px 10px", borderRadius: "20px", fontFamily: "sans-serif", textTransform: "uppercase", letterSpacing: "1px", whiteSpace: "nowrap" },
   acoes: { display: "flex", gap: "8px", marginTop: "12px", flexWrap: "wrap" },
-  acaoBtn: { padding: "6px 12px", borderRadius: "8px", cursor: "pointer", fontSize: "11px", fontFamily: "sans-serif", fontWeight: "600" },
-  gridTwo: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" },
-  vazio: { textAlign: "center", padding: "48px 0" },
+  acao: { padding: "6px 12px", borderRadius: "8px", cursor: "pointer", fontSize: "11px", fontFamily: "sans-serif", fontWeight: "600" },
+  duas: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" },
   muted: { color: "#888", fontFamily: "sans-serif", textAlign: "center", padding: "32px" },
   erro: { color: "#e57373", fontSize: "12px", fontFamily: "sans-serif", marginBottom: "12px" },
+  alerta: { background: "rgba(192,57,43,0.1)", border: `1px solid ${VERMELHO}`, borderRadius: "10px", padding: "12px 14px", fontSize: "13px", color: "#e57373", fontFamily: "sans-serif", marginBottom: "16px" },
+  linha: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 0", borderBottom: `1px solid ${BORDA}` },
 };
+
+const badge = (cor: string): React.CSSProperties => ({ ...s.badge, background: `${cor}20`, color: cor, border: `1px solid ${cor}` });
+const acao = (cor: string): React.CSSProperties => ({ ...s.acao, background: `${cor}15`, color: cor, border: `1px solid ${cor}` });
+
+function Campo({ label, ...props }: { label: string } & React.InputHTMLAttributes<HTMLInputElement>) {
+  return (<><label style={s.label}>{label}</label><input style={s.input} {...props} /></>);
+}
+function Vazio({ icone, texto }: { icone: string; texto: string }) {
+  return (<div style={{ textAlign: "center", padding: "48px 0" }}><p style={{ fontSize: "40px" }}>{icone}</p><p style={{ color: "#888", fontFamily: "sans-serif" }}>{texto}</p></div>);
+}
 
 export default function KairosApp() {
   const [logado, setLogado] = useState(false);
   const [checando, setChecando] = useState(true);
-  const [email, setEmail] = useState("");
-  const [senha, setSenha] = useState("");
+  const [login, setLogin] = useState({ email: "", senha: "" });
   const [erroLogin, setErroLogin] = useState("");
   const [entrando, setEntrando] = useState(false);
-  const [aba, setAba] = useState<"pedidos" | "estoque" | "financeiro">("pedidos");
 
+  const [aba, setAba] = useState<Aba>("pedidos");
+  const [carregando, setCarregando] = useState(true);
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
-  const [loadingPedidos, setLoadingPedidos] = useState(true);
-  const [filtroPedido, setFiltroPedido] = useState("todos");
-  const [novoPedido, setNovoPedido] = useState({ cliente_nome: "", cliente_telefone: "", produto: "", quantidade: "1", valor: "", observacao: "" });
-  const [showFormPedido, setShowFormPedido] = useState(false);
-  const [savingPedido, setSavingPedido] = useState(false);
+  const [estoque, setEstoque] = useState<Item[]>([]);
+  const [perdas, setPerdas] = useState<Perda[]>([]);
+  const [filtro, setFiltro] = useState("todos");
 
-  const [estoque, setEstoque] = useState<Estoque[]>([]);
-  const [loadingEstoque, setLoadingEstoque] = useState(true);
-  const [novoEstoque, setNovoEstoque] = useState({ produto: "", quantidade: "", preco_custo: "", preco_venda: "" });
-  const [showFormEstoque, setShowFormEstoque] = useState(false);
-  const [savingEstoque, setSavingEstoque] = useState(false);
+  const [form, setForm] = useState<Form>(null);
+  const [novoPedido, setNovoPedido] = useState(PEDIDO_VAZIO);
+  const [novoItem, setNovoItem] = useState(ITEM_VAZIO);
+  const [novaPerda, setNovaPerda] = useState(PERDA_VAZIA);
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState("");
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setLogado(!!session);
-      setChecando(false);
-    });
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_evento, session) => {
-      setLogado(!!session);
-    });
+    supabase.auth.getSession().then(({ data: { session } }) => { setLogado(!!session); setChecando(false); });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_evento, session) => setLogado(!!session));
     return () => subscription.unsubscribe();
   }, []);
 
-  useEffect(() => {
-    if (logado) { carregarPedidos(); carregarEstoque(); }
-  }, [logado]);
+  useEffect(() => { if (logado) carregar(); }, [logado]);
+
+  const carregar = async () => {
+    const [p, e, l] = await Promise.all([
+      supabase.from("pedidos").select("*").order("created_at", { ascending: false }),
+      supabase.from("estoque").select("*").order("produto"),
+      supabase.from("perdas").select("*").order("created_at", { ascending: false }),
+    ]);
+    setPedidos(p.data || []);
+    setEstoque(e.data || []);
+    setPerdas(l.data || []);
+    setCarregando(false);
+  };
 
   const entrar = async () => {
-    if (!email || !senha) { setErroLogin("Preencha e-mail e senha."); return; }
+    if (!login.email || !login.senha) { setErroLogin("Preencha e-mail e senha."); return; }
     setEntrando(true);
     setErroLogin("");
-    const { error } = await supabase.auth.signInWithPassword({ email, password: senha });
+    const { error } = await supabase.auth.signInWithPassword({ email: login.email, password: login.senha });
     if (error) setErroLogin("E-mail ou senha incorretos.");
     setEntrando(false);
   };
 
   const sair = async () => {
     await supabase.auth.signOut();
-    setPedidos([]);
-    setEstoque([]);
-    setSenha("");
+    setPedidos([]); setEstoque([]); setPerdas([]);
+    setLogin({ email: login.email, senha: "" });
+    setCarregando(true);
   };
 
-  const carregarPedidos = async () => {
-    setLoadingPedidos(true);
-    const { data } = await supabase.from("pedidos").select("*").order("created_at", { ascending: false });
-    setPedidos(data || []);
-    setLoadingPedidos(false);
+  const trocarAba = (a: Aba) => { setAba(a); setForm(null); setErro(""); };
+  const abrirForm = (f: Exclude<Form, null>) => { setForm(form === f ? null : f); setErro(""); };
+
+  const salvar = async (tabela: string, dados: Record<string, unknown>, depois: () => void) => {
+    setSalvando(true);
+    setErro("");
+    const { error } = await supabase.from(tabela).insert(dados);
+    if (error) setErro("Nao foi possivel salvar. Tente de novo.");
+    else { depois(); setForm(null); await carregar(); }
+    setSalvando(false);
   };
 
-  const carregarEstoque = async () => {
-    setLoadingEstoque(true);
-    const { data } = await supabase.from("estoque").select("*").order("produto");
-    setEstoque(data || []);
-    setLoadingEstoque(false);
+  const remover = async (tabela: string, id: string, aviso: string) => {
+    if (!confirm(aviso)) return;
+    await supabase.from(tabela).delete().eq("id", id);
+    await carregar();
   };
 
-  const adicionarPedido = async () => {
-    if (!novoPedido.cliente_nome || !novoPedido.produto || !novoPedido.valor) return;
-    setSavingPedido(true);
-    await supabase.from("pedidos").insert({ ...novoPedido, quantidade: parseInt(novoPedido.quantidade), valor: parseFloat(novoPedido.valor) });
-    setNovoPedido({ cliente_nome: "", cliente_telefone: "", produto: "", quantidade: "1", valor: "", observacao: "" });
-    setShowFormPedido(false);
-    setSavingPedido(false);
-    carregarPedidos();
-  };
-
-  const atualizarStatusPedido = async (id: string, status: string) => {
+  const mudarStatus = async (id: string, status: string) => {
     await supabase.from("pedidos").update({ status }).eq("id", id);
-    setPedidos(prev => prev.map(p => p.id === id ? { ...p, status } : p));
+    setPedidos(prev => prev.map(p => (p.id === id ? { ...p, status } : p)));
   };
 
-  const excluirPedido = async (id: string) => {
-    await supabase.from("pedidos").delete().eq("id", id);
-    setPedidos(prev => prev.filter(p => p.id !== id));
+  const salvarPedido = () => {
+    if (!novoPedido.cliente_nome || !novoPedido.produto || !novoPedido.valor) { setErro("Preencha cliente, produto e valor."); return; }
+    salvar("pedidos", { ...novoPedido, quantidade: parseInt(novoPedido.quantidade) || 1, valor: parseFloat(novoPedido.valor) }, () => setNovoPedido(PEDIDO_VAZIO));
   };
 
-  const adicionarEstoque = async () => {
-    if (!novoEstoque.produto || !novoEstoque.quantidade) return;
-    setSavingEstoque(true);
-    await supabase.from("estoque").insert({ produto: novoEstoque.produto, quantidade: parseInt(novoEstoque.quantidade), preco_custo: parseFloat(novoEstoque.preco_custo) || 0, preco_venda: parseFloat(novoEstoque.preco_venda) || 0 });
-    setNovoEstoque({ produto: "", quantidade: "", preco_custo: "", preco_venda: "" });
-    setShowFormEstoque(false);
-    setSavingEstoque(false);
-    carregarEstoque();
+  const salvarItem = () => {
+    if (!novoItem.produto || !novoItem.quantidade) { setErro("Preencha o produto e a quantidade."); return; }
+    salvar("estoque", {
+      produto: novoItem.produto, quantidade: parseInt(novoItem.quantidade),
+      preco_custo: parseFloat(novoItem.preco_custo) || 0, preco_venda: parseFloat(novoItem.preco_venda) || 0,
+      estoque_minimo: parseInt(novoItem.estoque_minimo) || 5,
+    }, () => setNovoItem(ITEM_VAZIO));
   };
 
-  const excluirEstoque = async (id: string) => {
-    await supabase.from("estoque").delete().eq("id", id);
-    setEstoque(prev => prev.filter(e => e.id !== id));
+  const salvarPerda = () => {
+    const item = estoque.find(i => i.id === novaPerda.produto_id);
+    const qtd = parseInt(novaPerda.quantidade);
+    if (!item || !qtd || qtd <= 0) { setErro("Escolha o produto e a quantidade."); return; }
+    if (qtd > item.quantidade) { setErro(`Voce tem so ${item.quantidade} un. de ${item.produto} no estoque.`); return; }
+    salvar("perdas", {
+      produto_id: item.id, produto_nome: item.produto, quantidade: qtd, motivo: novaPerda.motivo,
+      custo_unitario: item.preco_custo, observacao: novaPerda.observacao || null,
+    }, () => setNovaPerda(PERDA_VAZIA));
   };
 
-  const pedidosFiltrados = filtroPedido === "todos" ? pedidos : pedidos.filter(p => p.status === filtroPedido);
-  const receitaTotal = pedidos.filter(p => p.status !== "cancelado").reduce((acc, p) => acc + p.valor, 0);
-  const receitaMes = pedidos.filter(p => {
-    const d = new Date(p.created_at), h = new Date();
-    return d.getMonth() === h.getMonth() && d.getFullYear() === h.getFullYear() && p.status !== "cancelado";
-  }).reduce((acc, p) => acc + p.valor, 0);
-  const pedidosPendentes = pedidos.filter(p => p.status === "aguardando" || p.status === "producao").length;
+  const validos = pedidos.filter(p => p.status !== "cancelado");
+  const receita = soma(validos.map(p => p.valor));
+  const receitaMes = soma(validos.filter(p => noMes(p.created_at)).map(p => p.valor));
+  const perdasTotal = soma(perdas.map(custoPerda));
+  const perdasMes = soma(perdas.filter(l => noMes(l.created_at)).map(custoPerda));
+  const pendentes = pedidos.filter(p => p.status === "aguardando" || p.status === "producao").length;
+  const baixos = estoque.filter(i => i.quantidade <= limite(i));
+  const pedidosFiltrados = filtro === "todos" ? pedidos : pedidos.filter(p => p.status === filtro);
+  const porMotivo = MOTIVOS.map(m => ({ m, total: soma(perdas.filter(l => l.motivo === m).map(custoPerda)) })).filter(x => x.total > 0);
 
-  if (checando) {
-    return <div style={s.root}><p style={s.muted}>Carregando...</p></div>;
-  }
+  const botaoNovo = (f: Exclude<Form, null>, texto: string) => (
+    <button style={{ ...s.btn, marginBottom: "16px" }} onClick={() => abrirForm(f)}>{form === f ? "Cancelar" : texto}</button>
+  );
+  const botaoSalvar = (texto: string, aoClicar: () => void) => (
+    <>
+      {erro && <p style={s.erro}>{erro}</p>}
+      <button style={s.btn} onClick={aoClicar} disabled={salvando}>{salvando ? "Salvando..." : texto}</button>
+    </>
+  );
+
+  if (checando) return <div style={s.root}><p style={s.muted}>Carregando...</p></div>;
 
   if (!logado) {
     return (
@@ -171,17 +214,13 @@ export default function KairosApp() {
           <div style={{ textAlign: "center", marginBottom: "32px" }}>
             <div style={{ fontSize: "48px", marginBottom: "12px" }}>🕐</div>
             <h1 style={{ ...s.title, fontSize: "28px", letterSpacing: "4px" }}>KAIROS</h1>
-            <p style={{ color: VERDE_CLARO, fontSize: "13px", fontFamily: "sans-serif", fontStyle: "italic", marginTop: "8px" }}>
-              O tempo certo de presentear com amor
-            </p>
+            <p style={{ color: VERDE_CLARO, fontSize: "13px", fontFamily: "sans-serif", fontStyle: "italic", marginTop: "8px" }}>O tempo certo de presentear com amor</p>
           </div>
           <div style={s.card}>
-            <label style={s.label}>E-mail</label>
-            <input style={s.input} type="email" placeholder="seu@email.com" value={email} onChange={e => setEmail(e.target.value)} onKeyDown={e => e.key === "Enter" && entrar()} />
-            <label style={s.label}>Senha</label>
-            <input style={s.input} type="password" placeholder="........" value={senha} onChange={e => setSenha(e.target.value)} onKeyDown={e => e.key === "Enter" && entrar()} />
+            <Campo label="E-mail" type="email" placeholder="seu@email.com" value={login.email} onChange={e => setLogin({ ...login, email: e.target.value })} onKeyDown={e => e.key === "Enter" && entrar()} />
+            <Campo label="Senha" type="password" placeholder="........" value={login.senha} onChange={e => setLogin({ ...login, senha: e.target.value })} onKeyDown={e => e.key === "Enter" && entrar()} />
             {erroLogin && <p style={s.erro}>{erroLogin}</p>}
-            <button style={s.btnPrimary} onClick={entrar} disabled={entrando}>{entrando ? "Entrando..." : "Entrar"}</button>
+            <button style={s.btn} onClick={entrar} disabled={entrando}>{entrando ? "Entrando..." : "Entrar"}</button>
           </div>
         </div>
       </div>
@@ -197,170 +236,210 @@ export default function KairosApp() {
             <h1 style={s.title}>KAIROS</h1>
             <p style={s.subtitle}>O tempo certo de presentear com amor</p>
           </div>
-          <button style={s.logoutBtn} onClick={sair}>Sair</button>
+          <button style={s.sair} onClick={sair}>Sair</button>
         </div>
 
         <div style={s.tabs}>
-          {(["pedidos", "estoque", "financeiro"] as const).map(t => (
-            <button key={t} style={{ ...s.tab, background: aba === t ? VERDE : CARD, color: aba === t ? "#fff" : "#888", border: aba === t ? `2px solid ${VERDE}` : `2px solid ${BORDA}` }} onClick={() => setAba(t)}>
-              {t === "pedidos" ? "📦 Pedidos" : t === "estoque" ? "🗃️ Estoque" : "💰 Financeiro"}
-            </button>
+          {ABAS.map(([id, nome]) => (
+            <button key={id} style={{ ...s.tab, background: aba === id ? VERDE : CARD, color: aba === id ? "#fff" : "#888", border: `2px solid ${aba === id ? VERDE : BORDA}` }} onClick={() => trocarAba(id)}>{nome}</button>
           ))}
         </div>
 
-        {aba === "pedidos" && (
-          <div>
-            <div style={s.statsRow}>
-              <div style={s.statCard}><p style={s.statLabel}>Pendentes</p><p style={{ ...s.statValue, color: "#c8a96e" }}>{pedidosPendentes}</p></div>
-              <div style={s.statCard}><p style={s.statLabel}>Total pedidos</p><p style={s.statValue}>{pedidos.length}</p></div>
-            </div>
-            <button style={{ ...s.btnPrimary, marginBottom: "16px" }} onClick={() => setShowFormPedido(!showFormPedido)}>
-              {showFormPedido ? "Cancelar" : "+ Novo Pedido"}
-            </button>
-            {showFormPedido && (
-              <div style={s.card}>
-                <p style={{ ...s.tag, marginBottom: "16px" }}>Novo Pedido</p>
-                <label style={s.label}>Nome do cliente</label>
-                <input style={s.input} type="text" placeholder="Ex: Maria Silva" value={novoPedido.cliente_nome} onChange={e => setNovoPedido({ ...novoPedido, cliente_nome: e.target.value })} />
-                <label style={s.label}>WhatsApp</label>
-                <input style={s.input} type="tel" placeholder="(51) 99999-9999" value={novoPedido.cliente_telefone} onChange={e => setNovoPedido({ ...novoPedido, cliente_telefone: e.target.value })} />
-                <label style={s.label}>Produto</label>
-                <input style={s.input} type="text" placeholder="Ex: Caneca sublimada" value={novoPedido.produto} onChange={e => setNovoPedido({ ...novoPedido, produto: e.target.value })} />
-                <div style={s.gridTwo}>
-                  <div>
-                    <label style={s.label}>Quantidade</label>
-                    <input style={s.input} type="number" placeholder="1" value={novoPedido.quantidade} onChange={e => setNovoPedido({ ...novoPedido, quantidade: e.target.value })} />
-                  </div>
-                  <div>
-                    <label style={s.label}>Valor (R$)</label>
-                    <input style={s.input} type="number" placeholder="35.00" value={novoPedido.valor} onChange={e => setNovoPedido({ ...novoPedido, valor: e.target.value })} />
-                  </div>
+        {carregando ? <p style={s.muted}>Carregando...</p> : (
+          <>
+            {aba === "pedidos" && (
+              <div>
+                <div style={s.stats}>
+                  <div style={s.stat}><p style={s.statLabel}>Pendentes</p><p style={{ ...s.statValue, color: "#c8a96e" }}>{pendentes}</p></div>
+                  <div style={s.stat}><p style={s.statLabel}>Total pedidos</p><p style={s.statValue}>{pedidos.length}</p></div>
                 </div>
-                <label style={s.label}>Observacao</label>
-                <input style={s.input} type="text" placeholder="Ex: Foto do cliente, cor preferida..." value={novoPedido.observacao} onChange={e => setNovoPedido({ ...novoPedido, observacao: e.target.value })} />
-                <button style={s.btnPrimary} onClick={adicionarPedido} disabled={savingPedido}>{savingPedido ? "Salvando..." : "Salvar pedido"}</button>
-              </div>
-            )}
-            <div style={s.filtros}>
-              {["todos", ...STATUS_LISTA].map(f => (
-                <button key={f} style={{ ...s.filtroBtn, background: filtroPedido === f ? VERDE : CARD, color: filtroPedido === f ? "#fff" : "#888", border: filtroPedido === f ? `2px solid ${VERDE}` : `2px solid ${BORDA}` }} onClick={() => setFiltroPedido(f)}>
-                  {f === "todos" ? "Todos" : f.charAt(0).toUpperCase() + f.slice(1)}
-                </button>
-              ))}
-            </div>
-            {loadingPedidos ? (
-              <p style={s.muted}>Carregando...</p>
-            ) : pedidosFiltrados.length === 0 ? (
-              <div style={s.vazio}><p style={{ fontSize: "40px" }}>📦</p><p style={{ color: "#888", fontFamily: "sans-serif" }}>Nenhum pedido encontrado.</p></div>
-            ) : pedidosFiltrados.map(p => (
-              <div key={p.id} style={s.itemCard}>
-                <div style={s.itemHeader}>
-                  <div>
-                    <p style={s.itemTitle}>{p.cliente_nome}</p>
-                    {p.cliente_telefone && <p style={s.itemSub}>📱 {p.cliente_telefone}</p>}
+                {botaoNovo("pedido", "+ Novo Pedido")}
+                {form === "pedido" && (
+                  <div style={s.card}>
+                    <Campo label="Nome do cliente" placeholder="Ex: Maria Silva" value={novoPedido.cliente_nome} onChange={e => setNovoPedido({ ...novoPedido, cliente_nome: e.target.value })} />
+                    <Campo label="WhatsApp" type="tel" placeholder="(51) 99999-9999" value={novoPedido.cliente_telefone} onChange={e => setNovoPedido({ ...novoPedido, cliente_telefone: e.target.value })} />
+                    <Campo label="Produto" placeholder="Ex: Caneca sublimada" value={novoPedido.produto} onChange={e => setNovoPedido({ ...novoPedido, produto: e.target.value })} />
+                    <div style={s.duas}>
+                      <div><Campo label="Quantidade" type="number" value={novoPedido.quantidade} onChange={e => setNovoPedido({ ...novoPedido, quantidade: e.target.value })} /></div>
+                      <div><Campo label="Valor (R$)" type="number" placeholder="35.00" value={novoPedido.valor} onChange={e => setNovoPedido({ ...novoPedido, valor: e.target.value })} /></div>
+                    </div>
+                    <Campo label="Observacao" placeholder="Ex: foto do cliente, cor preferida" value={novoPedido.observacao} onChange={e => setNovoPedido({ ...novoPedido, observacao: e.target.value })} />
+                    {botaoSalvar("Salvar pedido", salvarPedido)}
                   </div>
-                  <span style={{ ...s.badge, background: `${STATUS_CORES[p.status]}20`, color: STATUS_CORES[p.status], border: `1px solid ${STATUS_CORES[p.status]}` }}>{p.status}</span>
-                </div>
-                <p style={s.itemInfo}>📦 {p.produto} · x{p.quantidade}</p>
-                <p style={s.itemInfo}>💰 {formatBRL(p.valor)}</p>
-                {p.observacao && <p style={s.itemInfo}>📝 {p.observacao}</p>}
-                <p style={s.itemInfo}>🕐 {new Date(p.created_at).toLocaleDateString("pt-BR")}</p>
-                <div style={s.acoes}>
-                  {STATUS_LISTA.filter(st => st !== p.status && st !== "cancelado").map(st => (
-                    <button key={st} style={{ ...s.acaoBtn, background: `${STATUS_CORES[st]}15`, color: STATUS_CORES[st], border: `1px solid ${STATUS_CORES[st]}` }} onClick={() => atualizarStatusPedido(p.id, st)}>
-                      {st.charAt(0).toUpperCase() + st.slice(1)}
+                )}
+                <div style={s.filtros}>
+                  {["todos", ...STATUS_LISTA].map(f => (
+                    <button key={f} style={{ ...s.chip, background: filtro === f ? VERDE : CARD, color: filtro === f ? "#fff" : "#888", border: `2px solid ${filtro === f ? VERDE : BORDA}` }} onClick={() => setFiltro(f)}>
+                      {f === "todos" ? "Todos" : f.charAt(0).toUpperCase() + f.slice(1)}
                     </button>
                   ))}
-                  <button style={{ ...s.acaoBtn, background: "rgba(192,57,43,0.1)", color: "#c0392b", border: "1px solid #c0392b" }} onClick={() => excluirPedido(p.id)}>Excluir</button>
                 </div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {aba === "estoque" && (
-          <div>
-            <button style={{ ...s.btnPrimary, marginBottom: "16px" }} onClick={() => setShowFormEstoque(!showFormEstoque)}>
-              {showFormEstoque ? "Cancelar" : "+ Adicionar Produto"}
-            </button>
-            {showFormEstoque && (
-              <div style={s.card}>
-                <p style={{ ...s.tag, marginBottom: "16px" }}>Novo Produto</p>
-                <label style={s.label}>Produto</label>
-                <input style={s.input} type="text" placeholder="Ex: Caneca branca 325ml" value={novoEstoque.produto} onChange={e => setNovoEstoque({ ...novoEstoque, produto: e.target.value })} />
-                <label style={s.label}>Quantidade</label>
-                <input style={s.input} type="number" placeholder="0" value={novoEstoque.quantidade} onChange={e => setNovoEstoque({ ...novoEstoque, quantidade: e.target.value })} />
-                <div style={s.gridTwo}>
-                  <div>
-                    <label style={s.label}>Preco custo</label>
-                    <input style={s.input} type="number" placeholder="0.00" value={novoEstoque.preco_custo} onChange={e => setNovoEstoque({ ...novoEstoque, preco_custo: e.target.value })} />
+                {pedidosFiltrados.length === 0 ? <Vazio icone="📦" texto="Nenhum pedido encontrado." /> : pedidosFiltrados.map(p => (
+                  <div key={p.id} style={s.item}>
+                    <div style={s.itemHead}>
+                      <div>
+                        <p style={s.itemTitle}>{p.cliente_nome}</p>
+                        {p.cliente_telefone && <p style={s.itemSub}>📱 {p.cliente_telefone}</p>}
+                      </div>
+                      <span style={badge(STATUS_CORES[p.status])}>{p.status}</span>
+                    </div>
+                    <p style={s.info}>📦 {p.produto} · x{p.quantidade}</p>
+                    <p style={s.info}>💰 {brl(p.valor)}</p>
+                    {p.observacao && <p style={s.info}>📝 {p.observacao}</p>}
+                    <p style={s.info}>🕐 {new Date(p.created_at).toLocaleDateString("pt-BR")}</p>
+                    <div style={s.acoes}>
+                      {STATUS_LISTA.filter(st => st !== p.status && st !== "cancelado").map(st => (
+                        <button key={st} style={acao(STATUS_CORES[st])} onClick={() => mudarStatus(p.id, st)}>{st.charAt(0).toUpperCase() + st.slice(1)}</button>
+                      ))}
+                      {p.status !== "cancelado" && <button style={acao("#e0a030")} onClick={() => mudarStatus(p.id, "cancelado")}>Cancelar</button>}
+                      <button style={acao(VERMELHO)} onClick={() => remover("pedidos", p.id, "Excluir este pedido?")}>Excluir</button>
+                    </div>
                   </div>
-                  <div>
-                    <label style={s.label}>Preco venda</label>
-                    <input style={s.input} type="number" placeholder="0.00" value={novoEstoque.preco_venda} onChange={e => setNovoEstoque({ ...novoEstoque, preco_venda: e.target.value })} />
-                  </div>
-                </div>
-                <button style={s.btnPrimary} onClick={adicionarEstoque} disabled={savingEstoque}>{savingEstoque ? "Salvando..." : "Salvar produto"}</button>
+                ))}
               </div>
             )}
-            {loadingEstoque ? (
-              <p style={s.muted}>Carregando...</p>
-            ) : estoque.length === 0 ? (
-              <div style={s.vazio}><p style={{ fontSize: "40px" }}>🗃️</p><p style={{ color: "#888", fontFamily: "sans-serif" }}>Nenhum produto cadastrado.</p></div>
-            ) : estoque.map(e => (
-              <div key={e.id} style={s.itemCard}>
-                <div style={s.itemHeader}>
-                  <p style={s.itemTitle}>{e.produto}</p>
-                  <span style={{ ...s.badge, background: e.quantidade <= 5 ? "rgba(192,57,43,0.1)" : `${VERDE}20`, color: e.quantidade <= 5 ? "#c0392b" : VERDE_CLARO, border: `1px solid ${e.quantidade <= 5 ? "#c0392b" : VERDE}` }}>{e.quantidade} un.</span>
-                </div>
-                <p style={s.itemInfo}>💲 Custo: {formatBRL(e.preco_custo)} · Venda: {formatBRL(e.preco_venda)}</p>
-                {e.preco_venda > 0 && e.preco_custo > 0 && (
-                  <p style={{ ...s.itemInfo, color: VERDE_CLARO }}>📈 Margem: {formatBRL(e.preco_venda - e.preco_custo)} ({(((e.preco_venda - e.preco_custo) / e.preco_custo) * 100).toFixed(0)}%)</p>
+
+            {aba === "estoque" && (
+              <div>
+                {baixos.length > 0 && (
+                  <div style={s.alerta}>⚠️ Estoque baixo: {baixos.map(i => `${i.produto} (${i.quantidade})`).join(", ")}</div>
                 )}
-                <div style={s.acoes}>
-                  <button style={{ ...s.acaoBtn, background: "rgba(192,57,43,0.1)", color: "#c0392b", border: "1px solid #c0392b" }} onClick={() => excluirEstoque(e.id)}>Excluir</button>
+                {botaoNovo("estoque", "+ Adicionar Produto")}
+                {form === "estoque" && (
+                  <div style={s.card}>
+                    <Campo label="Produto" placeholder="Ex: Caneca branca 325ml" value={novoItem.produto} onChange={e => setNovoItem({ ...novoItem, produto: e.target.value })} />
+                    <div style={s.duas}>
+                      <div><Campo label="Quantidade" type="number" placeholder="0" value={novoItem.quantidade} onChange={e => setNovoItem({ ...novoItem, quantidade: e.target.value })} /></div>
+                      <div><Campo label="Avisar abaixo de" type="number" value={novoItem.estoque_minimo} onChange={e => setNovoItem({ ...novoItem, estoque_minimo: e.target.value })} /></div>
+                    </div>
+                    <div style={s.duas}>
+                      <div><Campo label="Preco custo" type="number" placeholder="0.00" value={novoItem.preco_custo} onChange={e => setNovoItem({ ...novoItem, preco_custo: e.target.value })} /></div>
+                      <div><Campo label="Preco venda" type="number" placeholder="0.00" value={novoItem.preco_venda} onChange={e => setNovoItem({ ...novoItem, preco_venda: e.target.value })} /></div>
+                    </div>
+                    {botaoSalvar("Salvar produto", salvarItem)}
+                  </div>
+                )}
+                {estoque.length === 0 ? <Vazio icone="🗃️" texto="Nenhum produto cadastrado." /> : estoque.map(i => {
+                  const baixo = i.quantidade <= limite(i);
+                  return (
+                    <div key={i.id} style={s.item}>
+                      <div style={s.itemHead}>
+                        <p style={s.itemTitle}>{i.produto}</p>
+                        <span style={badge(baixo ? VERMELHO : VERDE_CLARO)}>{i.quantidade} un.</span>
+                      </div>
+                      <p style={s.info}>💲 Custo: {brl(i.preco_custo)} · Venda: {brl(i.preco_venda)}</p>
+                      {i.preco_venda > 0 && i.preco_custo > 0 && (
+                        <p style={{ ...s.info, color: VERDE_CLARO }}>📈 Margem: {brl(i.preco_venda - i.preco_custo)} ({(((i.preco_venda - i.preco_custo) / i.preco_custo) * 100).toFixed(0)}%)</p>
+                      )}
+                      <p style={s.itemSub}>Aviso quando ficar com {limite(i)} un. ou menos</p>
+                      <div style={s.acoes}>
+                        <button style={acao(VERMELHO)} onClick={() => remover("estoque", i.id, "Excluir este produto?")}>Excluir</button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {aba === "perdas" && (
+              <div>
+                <div style={s.stats}>
+                  <div style={s.stat}><p style={s.statLabel}>Perdido no mes</p><p style={{ ...s.statValue, color: "#e57373" }}>{brl(perdasMes)}</p></div>
+                  <div style={s.stat}><p style={s.statLabel}>Perdido no total</p><p style={s.statValue}>{brl(perdasTotal)}</p></div>
+                </div>
+                {estoque.length === 0 ? (
+                  <Vazio icone="🗃️" texto="Cadastre um produto no Estoque para registrar perdas." />
+                ) : (
+                  <>
+                    {botaoNovo("perda", "+ Registrar perda")}
+                    {form === "perda" && (
+                      <div style={s.card}>
+                        <label style={s.label}>Produto</label>
+                        <select style={s.input} value={novaPerda.produto_id} onChange={e => setNovaPerda({ ...novaPerda, produto_id: e.target.value })}>
+                          <option value="" style={{ background: FUNDO }}>Escolha o produto</option>
+                          {estoque.map(i => <option key={i.id} value={i.id} style={{ background: FUNDO }}>{i.produto} ({i.quantidade} un.)</option>)}
+                        </select>
+                        <Campo label="Quantidade perdida" type="number" value={novaPerda.quantidade} onChange={e => setNovaPerda({ ...novaPerda, quantidade: e.target.value })} />
+                        <label style={s.label}>Motivo</label>
+                        <select style={s.input} value={novaPerda.motivo} onChange={e => setNovaPerda({ ...novaPerda, motivo: e.target.value })}>
+                          {MOTIVOS.map(m => <option key={m} value={m} style={{ background: FUNDO }}>{m}</option>)}
+                        </select>
+                        <Campo label="Observacao" placeholder="Ex: tinta borrou na prensa" value={novaPerda.observacao} onChange={e => setNovaPerda({ ...novaPerda, observacao: e.target.value })} />
+                        {botaoSalvar("Registrar perda", salvarPerda)}
+                      </div>
+                    )}
+                  </>
+                )}
+                {perdas.length === 0 ? <Vazio icone="✅" texto="Nenhuma perda registrada." /> : perdas.map(l => (
+                  <div key={l.id} style={s.item}>
+                    <div style={s.itemHead}>
+                      <p style={s.itemTitle}>{l.produto_nome} · x{l.quantidade}</p>
+                      <span style={badge("#e57373")}>{brl(custoPerda(l))}</span>
+                    </div>
+                    <p style={s.info}>⚠️ {l.motivo}</p>
+                    {l.observacao && <p style={s.info}>📝 {l.observacao}</p>}
+                    <p style={s.info}>🕐 {new Date(l.created_at).toLocaleDateString("pt-BR")}</p>
+                    <div style={s.acoes}>
+                      <button style={acao(VERMELHO)} onClick={() => remover("perdas", l.id, "Excluir esta perda? As unidades voltam para o estoque.")}>Excluir</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {aba === "financeiro" && (
+              <div>
+                <div style={s.stats}>
+                  <div style={s.stat}><p style={s.statLabel}>Receita do mes</p><p style={{ ...s.statValue, color: VERDE_CLARO }}>{brl(receitaMes)}</p></div>
+                  <div style={s.stat}><p style={s.statLabel}>Perdas do mes</p><p style={{ ...s.statValue, color: "#e57373" }}>{brl(perdasMes)}</p></div>
+                  <div style={s.stat}><p style={s.statLabel}>Receita total</p><p style={s.statValue}>{brl(receita)}</p></div>
+                  <div style={s.stat}><p style={s.statLabel}>Perdas total</p><p style={s.statValue}>{brl(perdasTotal)}</p></div>
+                </div>
+                <div style={s.card}>
+                  <p style={s.statLabel}>Receita menos perdas (mes)</p>
+                  <p style={{ ...s.statValue, fontSize: "24px", color: receitaMes - perdasMes >= 0 ? VERDE_CLARO : "#e57373" }}>{brl(receitaMes - perdasMes)}</p>
+                  <p style={{ ...s.itemSub, marginTop: "8px" }}>Ainda nao desconta o custo dos materiais de cada pedido.</p>
+                </div>
+                <div style={s.card}>
+                  <p style={{ ...s.tag, marginBottom: "12px" }}>Pedidos por status</p>
+                  {STATUS_LISTA.map(st => {
+                    const lista = pedidos.filter(p => p.status === st);
+                    return (
+                      <div key={st} style={s.linha}>
+                        <span style={{ color: "#ccc", fontFamily: "sans-serif", fontSize: "13px", textTransform: "capitalize" }}>
+                          <span style={{ display: "inline-block", width: "10px", height: "10px", borderRadius: "50%", background: STATUS_CORES[st], marginRight: "10px" }} />{st} ({lista.length})
+                        </span>
+                        <span style={{ color: STATUS_CORES[st], fontFamily: "sans-serif", fontSize: "13px", fontWeight: "700" }}>{brl(soma(lista.map(p => p.valor)))}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+                {porMotivo.length > 0 && (
+                  <div style={s.card}>
+                    <p style={{ ...s.tag, marginBottom: "12px" }}>Onde estamos perdendo</p>
+                    {porMotivo.map(x => (
+                      <div key={x.m} style={s.linha}>
+                        <span style={{ color: "#ccc", fontFamily: "sans-serif", fontSize: "13px" }}>{x.m}</span>
+                        <span style={{ color: "#e57373", fontFamily: "sans-serif", fontSize: "13px", fontWeight: "700" }}>{brl(x.total)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div style={s.card}>
+                  <p style={{ ...s.tag, marginBottom: "12px" }}>Ultimos pedidos</p>
+                  {pedidos.slice(0, 5).map(p => (
+                    <div key={p.id} style={s.linha}>
+                      <div>
+                        <p style={{ color: "#fff", fontFamily: "sans-serif", fontSize: "13px", margin: "0 0 2px" }}>{p.cliente_nome}</p>
+                        <p style={{ color: "#888", fontFamily: "sans-serif", fontSize: "11px", margin: 0 }}>{p.produto}</p>
+                      </div>
+                      <p style={{ color: VERDE_CLARO, fontFamily: "sans-serif", fontSize: "13px", fontWeight: "700", margin: 0 }}>{brl(p.valor)}</p>
+                    </div>
+                  ))}
                 </div>
               </div>
-            ))}
-          </div>
-        )}
-
-        {aba === "financeiro" && (
-          <div>
-            <div style={s.statsRow}>
-              <div style={s.statCard}><p style={s.statLabel}>Receita do mes</p><p style={{ ...s.statValue, color: VERDE_CLARO, fontSize: "16px" }}>{formatBRL(receitaMes)}</p></div>
-              <div style={s.statCard}><p style={s.statLabel}>Receita total</p><p style={{ ...s.statValue, fontSize: "16px" }}>{formatBRL(receitaTotal)}</p></div>
-            </div>
-            <div style={s.card}>
-              <p style={{ ...s.tag, marginBottom: "16px" }}>Pedidos por status</p>
-              {STATUS_LISTA.map(st => {
-                const total = pedidos.filter(p => p.status === st).reduce((acc, p) => acc + p.valor, 0);
-                const count = pedidos.filter(p => p.status === st).length;
-                return (
-                  <div key={st} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 0", borderBottom: `1px solid ${BORDA}` }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                      <span style={{ width: "10px", height: "10px", borderRadius: "50%", background: STATUS_CORES[st], display: "inline-block" }} />
-                      <span style={{ color: "#ccc", fontFamily: "sans-serif", fontSize: "13px", textTransform: "capitalize" }}>{st}</span>
-                      <span style={{ color: "#888", fontFamily: "sans-serif", fontSize: "12px" }}>({count})</span>
-                    </div>
-                    <span style={{ color: STATUS_CORES[st], fontFamily: "sans-serif", fontSize: "13px", fontWeight: "700" }}>{formatBRL(total)}</span>
-                  </div>
-                );
-              })}
-            </div>
-            <div style={s.card}>
-              <p style={{ ...s.tag, marginBottom: "16px" }}>Ultimos pedidos</p>
-              {pedidos.slice(0, 5).map(p => (
-                <div key={p.id} style={{ display: "flex", justifyContent: "space-between", padding: "10px 0", borderBottom: `1px solid ${BORDA}` }}>
-                  <div>
-                    <p style={{ color: "#fff", fontFamily: "sans-serif", fontSize: "13px", margin: "0 0 2px" }}>{p.cliente_nome}</p>
-                    <p style={{ color: "#888", fontFamily: "sans-serif", fontSize: "11px", margin: 0 }}>{p.produto}</p>
-                  </div>
-                  <p style={{ color: VERDE_CLARO, fontFamily: "sans-serif", fontSize: "13px", fontWeight: "700", margin: 0 }}>{formatBRL(p.valor)}</p>
-                </div>
-              ))}
-            </div>
-          </div>
+            )}
+          </>
         )}
       </div>
     </div>

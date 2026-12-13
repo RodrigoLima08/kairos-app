@@ -4,67 +4,104 @@ import { useState, useEffect } from "react";
 import { supabase } from "../lib/supabase";
 
 interface Pedido {
-  id: string;
-  cliente_nome: string;
-  cliente_telefone: string;
-  produto: string;
-  quantidade: number;
-  valor: number;
-  status: string;
-  observacao: string;
-  created_at: string;
+  id: string; cliente_nome: string; cliente_telefone: string; produto: string;
+  quantidade: number; valor: number; status: string; observacao: string; created_at: string;
 }
-
-interface Estoque {
-  id: string;
-  produto: string;
-  quantidade: number;
-  preco_custo: number;
-  preco_venda: number;
-}
+interface Estoque { id: string; produto: string; quantidade: number; preco_custo: number; preco_venda: number; }
 
 const STATUS_CORES: { [key: string]: string } = {
-  aguardando: "#c8a96e",
-  producao: "#5b8a6b",
-  pronto: "#7ab648",
-  entregue: "#888",
-  cancelado: "#c0392b",
+  aguardando: "#c8a96e", producao: "#5b8a6b", pronto: "#7ab648", entregue: "#888", cancelado: "#c0392b",
 };
-
 const STATUS_LISTA = ["aguardando", "producao", "pronto", "entregue", "cancelado"];
 const formatBRL = (v: number) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v);
-const SENHA = "kairos123";
-const VERDE = "#5b8a6b";
-const VERDE_CLARO = "#7aaa8a";
-const FUNDO = "#0d1a13";
-const CARD = "#132018";
-const BORDA = "#1e3028";
+const VERDE = "#5b8a6b", VERDE_CLARO = "#7aaa8a", FUNDO = "#0d1a13", CARD = "#132018", BORDA = "#1e3028";
+
+const s: { [key: string]: React.CSSProperties } = {
+  root: { minHeight: "100vh", background: FUNDO, fontFamily: "'Georgia', serif", color: "#fff", padding: "24px 16px 48px" },
+  container: { maxWidth: "520px", margin: "0 auto" },
+  topBar: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "24px" },
+  tag: { fontSize: "11px", letterSpacing: "3px", color: VERDE_CLARO, textTransform: "uppercase", marginBottom: "4px", fontFamily: "sans-serif" },
+  title: { fontSize: "22px", fontWeight: "700", color: "#fff", margin: 0 },
+  subtitle: { fontSize: "12px", color: VERDE_CLARO, margin: "2px 0 0", fontFamily: "sans-serif", fontStyle: "italic" },
+  logoutBtn: { background: "transparent", border: `1px solid ${BORDA}`, color: "#888", borderRadius: "8px", padding: "8px 16px", fontSize: "12px", cursor: "pointer", fontFamily: "sans-serif" },
+  tabs: { display: "flex", gap: "8px", marginBottom: "24px" },
+  tab: { flex: 1, padding: "10px 8px", borderRadius: "10px", cursor: "pointer", fontSize: "12px", fontFamily: "sans-serif", fontWeight: "600" },
+  statsRow: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", marginBottom: "20px" },
+  statCard: { background: CARD, border: `2px solid ${BORDA}`, borderRadius: "12px", padding: "14px 12px", textAlign: "center" },
+  statLabel: { fontSize: "10px", color: "#888", textTransform: "uppercase", letterSpacing: "1px", marginBottom: "6px", fontFamily: "sans-serif" },
+  statValue: { fontSize: "20px", fontWeight: "700", color: "#fff", margin: 0 },
+  card: { background: CARD, border: `2px solid ${BORDA}`, borderRadius: "14px", padding: "20px", marginBottom: "16px" },
+  label: { display: "block", fontSize: "11px", letterSpacing: "2px", color: VERDE_CLARO, textTransform: "uppercase", marginBottom: "6px", fontFamily: "sans-serif" },
+  input: { width: "100%", background: FUNDO, border: `2px solid ${BORDA}`, borderRadius: "8px", padding: "12px 14px", color: "#fff", fontSize: "14px", outline: "none", boxSizing: "border-box", fontFamily: "sans-serif", marginBottom: "16px" },
+  btnPrimary: { width: "100%", background: VERDE, color: "#fff", border: "none", borderRadius: "10px", padding: "14px", fontSize: "14px", fontWeight: "700", cursor: "pointer", fontFamily: "sans-serif" },
+  filtros: { display: "flex", gap: "8px", marginBottom: "16px", flexWrap: "wrap" },
+  filtroBtn: { padding: "8px 12px", borderRadius: "8px", cursor: "pointer", fontSize: "12px", fontFamily: "sans-serif", fontWeight: "600" },
+  itemCard: { background: CARD, border: `2px solid ${BORDA}`, borderRadius: "14px", padding: "16px", marginBottom: "12px" },
+  itemHeader: { display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "10px" },
+  itemTitle: { fontSize: "15px", fontWeight: "700", color: "#fff", margin: "0 0 4px" },
+  itemSub: { fontSize: "12px", color: "#888", margin: 0, fontFamily: "sans-serif" },
+  itemInfo: { fontSize: "13px", color: "#ccc", margin: "0 0 6px", fontFamily: "sans-serif" },
+  badge: { fontSize: "11px", fontWeight: "700", padding: "4px 10px", borderRadius: "20px", fontFamily: "sans-serif", textTransform: "uppercase", letterSpacing: "1px", whiteSpace: "nowrap" },
+  acoes: { display: "flex", gap: "8px", marginTop: "12px", flexWrap: "wrap" },
+  acaoBtn: { padding: "6px 12px", borderRadius: "8px", cursor: "pointer", fontSize: "11px", fontFamily: "sans-serif", fontWeight: "600" },
+  gridTwo: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" },
+  vazio: { textAlign: "center", padding: "48px 0" },
+  muted: { color: "#888", fontFamily: "sans-serif", textAlign: "center", padding: "32px" },
+  erro: { color: "#e57373", fontSize: "12px", fontFamily: "sans-serif", marginBottom: "12px" },
+};
 
 export default function KairosApp() {
-  const [autenticado, setAutenticado] = useState(false);
+  const [logado, setLogado] = useState(false);
+  const [checando, setChecando] = useState(true);
+  const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
-  const [erroSenha, setErroSenha] = useState("");
+  const [erroLogin, setErroLogin] = useState("");
+  const [entrando, setEntrando] = useState(false);
   const [aba, setAba] = useState<"pedidos" | "estoque" | "financeiro">("pedidos");
+
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
   const [loadingPedidos, setLoadingPedidos] = useState(true);
-  const [filtroPedido, setFiltroPedido] = useState<string>("todos");
+  const [filtroPedido, setFiltroPedido] = useState("todos");
   const [novoPedido, setNovoPedido] = useState({ cliente_nome: "", cliente_telefone: "", produto: "", quantidade: "1", valor: "", observacao: "" });
   const [showFormPedido, setShowFormPedido] = useState(false);
   const [savingPedido, setSavingPedido] = useState(false);
+
   const [estoque, setEstoque] = useState<Estoque[]>([]);
   const [loadingEstoque, setLoadingEstoque] = useState(true);
   const [novoEstoque, setNovoEstoque] = useState({ produto: "", quantidade: "", preco_custo: "", preco_venda: "" });
   const [showFormEstoque, setShowFormEstoque] = useState(false);
   const [savingEstoque, setSavingEstoque] = useState(false);
 
-  const login = () => {
-    if (senha === SENHA) { setAutenticado(true); setErroSenha(""); }
-    else setErroSenha("Senha incorreta.");
-  };
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setLogado(!!session);
+      setChecando(false);
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_evento, session) => {
+      setLogado(!!session);
+    });
+    return () => subscription.unsubscribe();
+  }, []);
 
   useEffect(() => {
-    if (autenticado) { carregarPedidos(); carregarEstoque(); }
-  }, [autenticado]);
+    if (logado) { carregarPedidos(); carregarEstoque(); }
+  }, [logado]);
+
+  const entrar = async () => {
+    if (!email || !senha) { setErroLogin("Preencha e-mail e senha."); return; }
+    setEntrando(true);
+    setErroLogin("");
+    const { error } = await supabase.auth.signInWithPassword({ email, password: senha });
+    if (error) setErroLogin("E-mail ou senha incorretos.");
+    setEntrando(false);
+  };
+
+  const sair = async () => {
+    await supabase.auth.signOut();
+    setPedidos([]);
+    setEstoque([]);
+    setSenha("");
+  };
 
   const carregarPedidos = async () => {
     setLoadingPedidos(true);
@@ -117,41 +154,17 @@ export default function KairosApp() {
 
   const pedidosFiltrados = filtroPedido === "todos" ? pedidos : pedidos.filter(p => p.status === filtroPedido);
   const receitaTotal = pedidos.filter(p => p.status !== "cancelado").reduce((acc, p) => acc + p.valor, 0);
-  const receitaMes = pedidos.filter(p => { const d = new Date(p.created_at); const h = new Date(); return d.getMonth() === h.getMonth() && d.getFullYear() === h.getFullYear() && p.status !== "cancelado"; }).reduce((acc, p) => acc + p.valor, 0);
+  const receitaMes = pedidos.filter(p => {
+    const d = new Date(p.created_at), h = new Date();
+    return d.getMonth() === h.getMonth() && d.getFullYear() === h.getFullYear() && p.status !== "cancelado";
+  }).reduce((acc, p) => acc + p.valor, 0);
   const pedidosPendentes = pedidos.filter(p => p.status === "aguardando" || p.status === "producao").length;
 
-  const s: { [key: string]: React.CSSProperties } = {
-    root: { minHeight: "100vh", background: FUNDO, fontFamily: "'Georgia', serif", color: "#fff", padding: "24px 16px 48px" },
-    container: { maxWidth: "520px", margin: "0 auto" },
-    topBar: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "24px" },
-    tag: { fontSize: "11px", letterSpacing: "3px", color: VERDE_CLARO, textTransform: "uppercase", marginBottom: "4px", fontFamily: "sans-serif" },
-    title: { fontSize: "22px", fontWeight: "700", color: "#fff", margin: 0 },
-    subtitle: { fontSize: "12px", color: VERDE_CLARO, margin: "2px 0 0", fontFamily: "sans-serif", fontStyle: "italic" },
-    logoutBtn: { background: "transparent", border: `1px solid ${BORDA}`, color: "#888", borderRadius: "8px", padding: "8px 16px", fontSize: "12px", cursor: "pointer", fontFamily: "sans-serif" },
-    tabs: { display: "flex", gap: "8px", marginBottom: "24px" },
-    tab: { flex: 1, padding: "10px 8px", borderRadius: "10px", cursor: "pointer", fontSize: "12px", fontFamily: "sans-serif", fontWeight: "600" },
-    statsRow: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", marginBottom: "20px" },
-    statCard: { background: CARD, border: `2px solid ${BORDA}`, borderRadius: "12px", padding: "14px 12px", textAlign: "center" },
-    statLabel: { fontSize: "10px", color: "#888", textTransform: "uppercase", letterSpacing: "1px", marginBottom: "6px", fontFamily: "sans-serif" },
-    statValue: { fontSize: "20px", fontWeight: "700", color: "#fff", margin: 0 },
-    card: { background: CARD, border: `2px solid ${BORDA}`, borderRadius: "14px", padding: "20px", marginBottom: "16px" },
-    label: { display: "block", fontSize: "11px", letterSpacing: "2px", color: VERDE_CLARO, textTransform: "uppercase", marginBottom: "6px", fontFamily: "sans-serif" },
-    input: { width: "100%", background: FUNDO, border: `2px solid ${BORDA}`, borderRadius: "8px", padding: "12px 14px", color: "#fff", fontSize: "14px", outline: "none", boxSizing: "border-box", fontFamily: "sans-serif", marginBottom: "16px" },
-    btnPrimary: { width: "100%", background: VERDE, color: "#fff", border: "none", borderRadius: "10px", padding: "14px", fontSize: "14px", fontWeight: "700", cursor: "pointer", fontFamily: "sans-serif" },
-    filtros: { display: "flex", gap: "8px", marginBottom: "16px", flexWrap: "wrap" as const },
-    filtroBtn: { padding: "8px 12px", borderRadius: "8px", cursor: "pointer", fontSize: "12px", fontFamily: "sans-serif", fontWeight: "600" },
-    itemCard: { background: CARD, border: `2px solid ${BORDA}`, borderRadius: "14px", padding: "16px", marginBottom: "12px" },
-    itemHeader: { display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "10px" },
-    itemTitle: { fontSize: "15px", fontWeight: "700", color: "#fff", margin: "0 0 4px" },
-    itemSub: { fontSize: "12px", color: "#888", margin: 0, fontFamily: "sans-serif" },
-    itemInfo: { fontSize: "13px", color: "#ccc", margin: "0 0 6px", fontFamily: "sans-serif" },
-    badge: { fontSize: "11px", fontWeight: "700", padding: "4px 10px", borderRadius: "20px", fontFamily: "sans-serif", textTransform: "uppercase" as const, letterSpacing: "1px", whiteSpace: "nowrap" as const },
-    acoes: { display: "flex", gap: "8px", marginTop: "12px", flexWrap: "wrap" as const },
-    acaoBtn: { padding: "6px 12px", borderRadius: "8px", cursor: "pointer", fontSize: "11px", fontFamily: "sans-serif", fontWeight: "600" },
-    gridTwo: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" },
-  };
+  if (checando) {
+    return <div style={s.root}><p style={s.muted}>Carregando...</p></div>;
+  }
 
-  if (!autenticado) {
+  if (!logado) {
     return (
       <div style={s.root}>
         <div style={{ ...s.container, maxWidth: "360px" }}>
@@ -163,10 +176,12 @@ export default function KairosApp() {
             </p>
           </div>
           <div style={s.card}>
-            <label style={s.label}>Senha de acesso</label>
-            <input style={s.input} type="password" placeholder="........" value={senha} onChange={e => setSenha(e.target.value)} onKeyDown={e => e.key === "Enter" && login()} />
-            {erroSenha && <p style={{ color: "#c0392b", fontSize: "12px", fontFamily: "sans-serif", marginBottom: "12px" }}>{erroSenha}</p>}
-            <button style={s.btnPrimary} onClick={login}>Entrar</button>
+            <label style={s.label}>E-mail</label>
+            <input style={s.input} type="email" placeholder="seu@email.com" value={email} onChange={e => setEmail(e.target.value)} onKeyDown={e => e.key === "Enter" && entrar()} />
+            <label style={s.label}>Senha</label>
+            <input style={s.input} type="password" placeholder="........" value={senha} onChange={e => setSenha(e.target.value)} onKeyDown={e => e.key === "Enter" && entrar()} />
+            {erroLogin && <p style={s.erro}>{erroLogin}</p>}
+            <button style={s.btnPrimary} onClick={entrar} disabled={entrando}>{entrando ? "Entrando..." : "Entrar"}</button>
           </div>
         </div>
       </div>
@@ -182,7 +197,7 @@ export default function KairosApp() {
             <h1 style={s.title}>KAIROS</h1>
             <p style={s.subtitle}>O tempo certo de presentear com amor</p>
           </div>
-          <button style={s.logoutBtn} onClick={() => setAutenticado(false)}>Sair</button>
+          <button style={s.logoutBtn} onClick={sair}>Sair</button>
         </div>
 
         <div style={s.tabs}>
@@ -196,14 +211,8 @@ export default function KairosApp() {
         {aba === "pedidos" && (
           <div>
             <div style={s.statsRow}>
-              <div style={s.statCard}>
-                <p style={s.statLabel}>Pendentes</p>
-                <p style={{ ...s.statValue, color: "#c8a96e" }}>{pedidosPendentes}</p>
-              </div>
-              <div style={s.statCard}>
-                <p style={s.statLabel}>Total pedidos</p>
-                <p style={s.statValue}>{pedidos.length}</p>
-              </div>
+              <div style={s.statCard}><p style={s.statLabel}>Pendentes</p><p style={{ ...s.statValue, color: "#c8a96e" }}>{pedidosPendentes}</p></div>
+              <div style={s.statCard}><p style={s.statLabel}>Total pedidos</p><p style={s.statValue}>{pedidos.length}</p></div>
             </div>
             <button style={{ ...s.btnPrimary, marginBottom: "16px" }} onClick={() => setShowFormPedido(!showFormPedido)}>
               {showFormPedido ? "Cancelar" : "+ Novo Pedido"}
@@ -229,9 +238,7 @@ export default function KairosApp() {
                 </div>
                 <label style={s.label}>Observacao</label>
                 <input style={s.input} type="text" placeholder="Ex: Foto do cliente, cor preferida..." value={novoPedido.observacao} onChange={e => setNovoPedido({ ...novoPedido, observacao: e.target.value })} />
-                <button style={s.btnPrimary} onClick={adicionarPedido} disabled={savingPedido}>
-                  {savingPedido ? "Salvando..." : "Salvar pedido"}
-                </button>
+                <button style={s.btnPrimary} onClick={adicionarPedido} disabled={savingPedido}>{savingPedido ? "Salvando..." : "Salvar pedido"}</button>
               </div>
             )}
             <div style={s.filtros}>
@@ -242,12 +249,9 @@ export default function KairosApp() {
               ))}
             </div>
             {loadingPedidos ? (
-              <p style={{ color: "#888", fontFamily: "sans-serif", textAlign: "center", padding: "32px" }}>Carregando...</p>
+              <p style={s.muted}>Carregando...</p>
             ) : pedidosFiltrados.length === 0 ? (
-              <div style={{ textAlign: "center", padding: "48px 0" }}>
-                <p style={{ fontSize: "40px" }}>📦</p>
-                <p style={{ color: "#888", fontFamily: "sans-serif" }}>Nenhum pedido encontrado.</p>
-              </div>
+              <div style={s.vazio}><p style={{ fontSize: "40px" }}>📦</p><p style={{ color: "#888", fontFamily: "sans-serif" }}>Nenhum pedido encontrado.</p></div>
             ) : pedidosFiltrados.map(p => (
               <div key={p.id} style={s.itemCard}>
                 <div style={s.itemHeader}>
@@ -255,9 +259,7 @@ export default function KairosApp() {
                     <p style={s.itemTitle}>{p.cliente_nome}</p>
                     {p.cliente_telefone && <p style={s.itemSub}>📱 {p.cliente_telefone}</p>}
                   </div>
-                  <span style={{ ...s.badge, background: `${STATUS_CORES[p.status]}20`, color: STATUS_CORES[p.status], border: `1px solid ${STATUS_CORES[p.status]}` }}>
-                    {p.status}
-                  </span>
+                  <span style={{ ...s.badge, background: `${STATUS_CORES[p.status]}20`, color: STATUS_CORES[p.status], border: `1px solid ${STATUS_CORES[p.status]}` }}>{p.status}</span>
                 </div>
                 <p style={s.itemInfo}>📦 {p.produto} · x{p.quantidade}</p>
                 <p style={s.itemInfo}>💰 {formatBRL(p.valor)}</p>
@@ -298,25 +300,18 @@ export default function KairosApp() {
                     <input style={s.input} type="number" placeholder="0.00" value={novoEstoque.preco_venda} onChange={e => setNovoEstoque({ ...novoEstoque, preco_venda: e.target.value })} />
                   </div>
                 </div>
-                <button style={s.btnPrimary} onClick={adicionarEstoque} disabled={savingEstoque}>
-                  {savingEstoque ? "Salvando..." : "Salvar produto"}
-                </button>
+                <button style={s.btnPrimary} onClick={adicionarEstoque} disabled={savingEstoque}>{savingEstoque ? "Salvando..." : "Salvar produto"}</button>
               </div>
             )}
             {loadingEstoque ? (
-              <p style={{ color: "#888", fontFamily: "sans-serif", textAlign: "center", padding: "32px" }}>Carregando...</p>
+              <p style={s.muted}>Carregando...</p>
             ) : estoque.length === 0 ? (
-              <div style={{ textAlign: "center", padding: "48px 0" }}>
-                <p style={{ fontSize: "40px" }}>🗃️</p>
-                <p style={{ color: "#888", fontFamily: "sans-serif" }}>Nenhum produto cadastrado.</p>
-              </div>
+              <div style={s.vazio}><p style={{ fontSize: "40px" }}>🗃️</p><p style={{ color: "#888", fontFamily: "sans-serif" }}>Nenhum produto cadastrado.</p></div>
             ) : estoque.map(e => (
               <div key={e.id} style={s.itemCard}>
                 <div style={s.itemHeader}>
                   <p style={s.itemTitle}>{e.produto}</p>
-                  <span style={{ ...s.badge, background: e.quantidade <= 5 ? "rgba(192,57,43,0.1)" : `${VERDE}20`, color: e.quantidade <= 5 ? "#c0392b" : VERDE_CLARO, border: `1px solid ${e.quantidade <= 5 ? "#c0392b" : VERDE}` }}>
-                    {e.quantidade} un.
-                  </span>
+                  <span style={{ ...s.badge, background: e.quantidade <= 5 ? "rgba(192,57,43,0.1)" : `${VERDE}20`, color: e.quantidade <= 5 ? "#c0392b" : VERDE_CLARO, border: `1px solid ${e.quantidade <= 5 ? "#c0392b" : VERDE}` }}>{e.quantidade} un.</span>
                 </div>
                 <p style={s.itemInfo}>💲 Custo: {formatBRL(e.preco_custo)} · Venda: {formatBRL(e.preco_venda)}</p>
                 {e.preco_venda > 0 && e.preco_custo > 0 && (
@@ -333,14 +328,8 @@ export default function KairosApp() {
         {aba === "financeiro" && (
           <div>
             <div style={s.statsRow}>
-              <div style={s.statCard}>
-                <p style={s.statLabel}>Receita do mes</p>
-                <p style={{ ...s.statValue, color: VERDE_CLARO, fontSize: "16px" }}>{formatBRL(receitaMes)}</p>
-              </div>
-              <div style={s.statCard}>
-                <p style={s.statLabel}>Receita total</p>
-                <p style={{ ...s.statValue, fontSize: "16px" }}>{formatBRL(receitaTotal)}</p>
-              </div>
+              <div style={s.statCard}><p style={s.statLabel}>Receita do mes</p><p style={{ ...s.statValue, color: VERDE_CLARO, fontSize: "16px" }}>{formatBRL(receitaMes)}</p></div>
+              <div style={s.statCard}><p style={s.statLabel}>Receita total</p><p style={{ ...s.statValue, fontSize: "16px" }}>{formatBRL(receitaTotal)}</p></div>
             </div>
             <div style={s.card}>
               <p style={{ ...s.tag, marginBottom: "16px" }}>Pedidos por status</p>
@@ -373,7 +362,6 @@ export default function KairosApp() {
             </div>
           </div>
         )}
-
       </div>
     </div>
   );

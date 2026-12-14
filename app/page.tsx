@@ -6,6 +6,7 @@ import { supabase } from "../lib/supabase";
 interface Pedido {
   id: string; cliente_nome: string; cliente_telefone: string; produto: string;
   quantidade: number; valor: number; status: string; observacao: string; created_at: string;
+  status_desde: string | null; custo_material: number | null; sinal_pago: boolean; data_entrega: string | null;
 }
 interface Item {
   id: string; produto: string; quantidade: number; preco_custo: number; preco_venda: number; estoque_minimo: number | null;
@@ -17,14 +18,27 @@ interface Perda {
 type Aba = "pedidos" | "estoque" | "perdas" | "financeiro";
 type Form = "pedido" | "estoque" | "perda" | null;
 
-const STATUS_CORES: { [key: string]: string } = {
-  aguardando: "#c8a96e", producao: "#5b8a6b", pronto: "#7ab648", entregue: "#888", cancelado: "#c0392b",
-};
-const STATUS_LISTA = ["aguardando", "producao", "pronto", "entregue", "cancelado"];
+// Etapas do pedido. "prazo" = dias parado na etapa ate virar alerta (troque aqui se quiser)
+const ETAPAS: { id: string; nome: string; cor: string; prazo?: number }[] = [
+  { id: "novo", nome: "Novo", cor: "#9aa5a0" },
+  { id: "arte", nome: "Fazendo a arte", cor: "#8e7cc3" },
+  { id: "aprovacao", nome: "Aguardando aprovacao", cor: "#c8a96e", prazo: 3 },
+  { id: "sinal", nome: "Aguardando sinal", cor: "#e0a030", prazo: 2 },
+  { id: "producao", nome: "Em producao", cor: "#5b8a6b" },
+  { id: "pronto", nome: "Pronto", cor: "#7ab648" },
+  { id: "entregue", nome: "Entregue", cor: "#888" },
+  { id: "cancelado", nome: "Cancelado", cor: "#c0392b" },
+];
+const STATUS_CORES: { [key: string]: string } = Object.fromEntries(ETAPAS.map(e => [e.id, e.cor]));
+const STATUS_LISTA = ETAPAS.map(e => e.id);
+const nomeEtapa = (id: string) => ETAPAS.find(e => e.id === id)?.nome || id;
+const proxima = (id: string) => { const n = ETAPAS[STATUS_LISTA.indexOf(id) + 1]; return n && n.id !== "cancelado" ? n.id : null; };
+const diasNaEtapa = (p: { status_desde: string | null; created_at: string }) =>
+  Math.floor((Date.now() - new Date(p.status_desde || p.created_at).getTime()) / 86400000);
 const MOTIVOS = ["Erro de impressao", "Erro de sublimacao", "Arte errada", "Quebra no transporte", "Defeito do fornecedor", "Outro"];
 const ABAS: [Aba, string][] = [["pedidos", "📦 Pedidos"], ["estoque", "🗃️ Estoque"], ["perdas", "⚠️ Perdas"], ["financeiro", "💰 Financeiro"]];
 
-const PEDIDO_VAZIO = { cliente_nome: "", cliente_telefone: "", produto: "", quantidade: "1", valor: "", observacao: "" };
+const PEDIDO_VAZIO = { cliente_nome: "", cliente_telefone: "", produto: "", quantidade: "1", valor: "", observacao: "", custo_material: "", data_entrega: "" };
 const ITEM_VAZIO = { produto: "", quantidade: "", preco_custo: "", preco_venda: "", estoque_minimo: "5" };
 const MANUAL = "manual";
 const PERDA_VAZIA = { produto_id: "", nome: "", custo: "", quantidade: "1", motivo: MOTIVOS[0], observacao: "" };
@@ -158,12 +172,42 @@ export default function KairosApp() {
 
   const mudarStatus = async (id: string, status: string) => {
     await supabase.from("pedidos").update({ status }).eq("id", id);
-    setPedidos(prev => prev.map(p => (p.id === id ? { ...p, status } : p)));
+    setPedidos(prev => prev.map(p => (p.id === id ? { ...p, status, status_desde: new Date().toISOString() } : p)));
+  };
+
+  const alternarSinal = async (p: Pedido) => {
+    await supabase.from("pedidos").update({ sinal_pago: !p.sinal_pago }).eq("id", p.id);
+    setPedidos(prev => prev.map(x => (x.id === p.id ? { ...x, sinal_pago: !p.sinal_pago } : x)));
+  };
+
+  const editarCusto = async (p: Pedido) => {
+    const v = prompt("Custo do material deste pedido (R$):", String(p.custo_material || 0));
+    if (v === null) return;
+    const n = parseFloat(v.replace(",", "."));
+    if (isNaN(n) || n < 0) return;
+    await supabase.from("pedidos").update({ custo_material: n }).eq("id", p.id);
+    setPedidos(prev => prev.map(x => (x.id === p.id ? { ...x, custo_material: n } : x)));
+  };
+
+  const cobrar = (p: Pedido) => {
+    const fone = p.cliente_telefone.replace(/\D/g, "");
+    const numero = fone.length <= 11 ? `55${fone}` : fone;
+    const nome = p.cliente_nome.split(" ")[0];
+    const textos: { [key: string]: string } = {
+      aprovacao: `Oi ${nome}, tudo bem? A arte do seu pedido (${p.produto}) esta pronta e aguardando sua aprovacao. Pode me dar o OK?`,
+      sinal: `Oi ${nome}! Arte aprovada 🎉 Para iniciar a producao (${p.produto}) preciso do sinal de 50%: ${brl(p.valor / 2)}. Posso te passar os dados para pagamento?`,
+      pronto: `Oi ${nome}! Seu pedido (${p.produto}) esta pronto 🎁 Vamos combinar a entrega ou retirada?`,
+    };
+    const texto = textos[p.status] || `Oi ${nome}, tudo bem? Passando para falar do seu pedido (${p.produto}).`;
+    window.open(`https://wa.me/${numero}?text=${encodeURIComponent(texto)}`, "_blank");
   };
 
   const salvarPedido = () => {
     if (!novoPedido.cliente_nome || !novoPedido.produto || !novoPedido.valor) { setErro("Preencha cliente, produto e valor."); return; }
-    salvar("pedidos", { ...novoPedido, quantidade: parseInt(novoPedido.quantidade) || 1, valor: parseFloat(novoPedido.valor) }, () => setNovoPedido(PEDIDO_VAZIO));
+    salvar("pedidos", {
+      ...novoPedido, status: "novo", quantidade: parseInt(novoPedido.quantidade) || 1, valor: parseFloat(novoPedido.valor),
+      custo_material: parseFloat(novoPedido.custo_material) || 0, data_entrega: novoPedido.data_entrega || null,
+    }, () => setNovoPedido(PEDIDO_VAZIO));
   };
 
   const salvarItem = () => {
@@ -197,7 +241,17 @@ export default function KairosApp() {
   const receitaMes = soma(validos.filter(p => noMes(p.created_at)).map(p => p.valor));
   const perdasTotal = soma(perdas.map(custoPerda));
   const perdasMes = soma(perdas.filter(l => noMes(l.created_at)).map(custoPerda));
-  const pendentes = pedidos.filter(p => p.status === "aguardando" || p.status === "producao").length;
+  const pendentes = pedidos.filter(p => !["entregue", "cancelado"].includes(p.status)).length;
+  const hoje = new Date().toLocaleDateString("sv-SE");
+  const entregaAtrasada = (p: Pedido) => !!p.data_entrega && p.data_entrega < hoje && !["entregue", "cancelado"].includes(p.status);
+  const emAlerta = (p: Pedido) => { const pz = ETAPAS.find(e => e.id === p.status)?.prazo; return pz !== undefined && diasNaEtapa(p) >= pz; };
+  const alertas = pedidos.flatMap(p => [
+    ...(emAlerta(p) ? [{ nome: p.cliente_nome, texto: `${nomeEtapa(p.status)} ha ${diasNaEtapa(p)} dias` }] : []),
+    ...(entregaAtrasada(p) ? [{ nome: p.cliente_nome, texto: "entrega atrasada" }] : []),
+  ]);
+  const recebido = soma(validos.map(p => (p.status === "entregue" ? p.valor : p.sinal_pago ? p.valor / 2 : 0)));
+  const materialMes = soma(validos.filter(p => noMes(p.created_at)).map(p => p.custo_material || 0));
+  const lucroMes = receitaMes - materialMes - perdasMes;
   const baixos = estoque.filter(i => i.quantidade <= limite(i));
   const pedidosFiltrados = filtro === "todos" ? pedidos : pedidos.filter(p => p.status === filtro);
   const porMotivo = MOTIVOS.map(m => ({ m, total: soma(perdas.filter(l => l.motivo === m).map(custoPerda)) })).filter(x => x.total > 0);
@@ -248,7 +302,7 @@ export default function KairosApp() {
 
         <div style={s.tabs}>
           {ABAS.map(([id, nome]) => (
-            <button key={id} style={{ ...s.tab, background: aba === id ? VERDE : CARD, color: aba === id ? "#fff" : "#888", border: `2px solid ${aba === id ? VERDE : BORDA}` }} onClick={() => trocarAba(id)}>{nome}</button>
+            <button key={id} style={{ ...s.tab, background: aba === id ? VERDE : CARD, color: aba === id ? "#fff" : "#888", border: `2px solid ${aba === id ? VERDE : BORDA}` }} onClick={() => trocarAba(id)}>{nome}{id === "pedidos" && alertas.length > 0 ? ` 🔴${alertas.length}` : ""}</button>
           ))}
         </div>
 
@@ -260,6 +314,12 @@ export default function KairosApp() {
                   <div style={s.stat}><p style={s.statLabel}>Pendentes</p><p style={{ ...s.statValue, color: "#c8a96e" }}>{pendentes}</p></div>
                   <div style={s.stat}><p style={s.statLabel}>Total pedidos</p><p style={s.statValue}>{pedidos.length}</p></div>
                 </div>
+                {alertas.length > 0 && (
+                  <div style={s.alerta}>
+                    <p style={{ margin: "0 0 8px", fontWeight: 700 }}>⏰ Precisam de atencao ({alertas.length})</p>
+                    {alertas.map((a, i) => <p key={i} style={{ margin: "0 0 4px" }}>• {a.nome}: {a.texto}</p>)}
+                  </div>
+                )}
                 {botaoNovo("pedido", "+ Novo Pedido")}
                 {form === "pedido" && (
                   <div style={s.card}>
@@ -270,6 +330,10 @@ export default function KairosApp() {
                       <div><Campo label="Quantidade" type="number" value={novoPedido.quantidade} onChange={e => setNovoPedido({ ...novoPedido, quantidade: e.target.value })} /></div>
                       <div><Campo label="Valor (R$)" type="number" placeholder="35.00" value={novoPedido.valor} onChange={e => setNovoPedido({ ...novoPedido, valor: e.target.value })} /></div>
                     </div>
+                    <div style={s.duas}>
+                      <div><Campo label="Custo material (R$)" type="number" placeholder="0.00" value={novoPedido.custo_material} onChange={e => setNovoPedido({ ...novoPedido, custo_material: e.target.value })} /></div>
+                      <div><Campo label="Data de entrega" type="date" value={novoPedido.data_entrega} onChange={e => setNovoPedido({ ...novoPedido, data_entrega: e.target.value })} /></div>
+                    </div>
                     <Campo label="Observacao" placeholder="Ex: foto do cliente, cor preferida" value={novoPedido.observacao} onChange={e => setNovoPedido({ ...novoPedido, observacao: e.target.value })} />
                     {botaoSalvar("Salvar pedido", salvarPedido)}
                   </div>
@@ -277,7 +341,7 @@ export default function KairosApp() {
                 <div style={s.filtros}>
                   {["todos", ...STATUS_LISTA].map(f => (
                     <button key={f} style={{ ...s.chip, background: filtro === f ? VERDE : CARD, color: filtro === f ? "#fff" : "#888", border: `2px solid ${filtro === f ? VERDE : BORDA}` }} onClick={() => setFiltro(f)}>
-                      {f === "todos" ? "Todos" : f.charAt(0).toUpperCase() + f.slice(1)}
+                      {f === "todos" ? "Todos" : nomeEtapa(f)}
                     </button>
                   ))}
                 </div>
@@ -288,16 +352,23 @@ export default function KairosApp() {
                         <p style={s.itemTitle}>{p.cliente_nome}</p>
                         {p.cliente_telefone && <p style={s.itemSub}>📱 {p.cliente_telefone}</p>}
                       </div>
-                      <span style={badge(STATUS_CORES[p.status])}>{p.status}</span>
+                      <span style={badge(STATUS_CORES[p.status])}>{nomeEtapa(p.status)}</span>
                     </div>
                     <p style={s.info}>📦 {p.produto} · x{p.quantidade}</p>
-                    <p style={s.info}>💰 {brl(p.valor)}</p>
+                    <p style={s.info}>💰 {brl(p.valor)} · sinal 50%: {brl(p.valor / 2)} {p.sinal_pago ? "✅ pago" : "⏳ pendente"}</p>
+                    {!!p.custo_material && <p style={s.info}>🧾 Material: {brl(p.custo_material)}</p>}
+                    {p.data_entrega && <p style={{ ...s.info, color: entregaAtrasada(p) ? "#e57373" : "#ccc" }}>🚚 Entrega: {p.data_entrega.split("-").reverse().join("/")}{entregaAtrasada(p) ? " (atrasada)" : ""}</p>}
+                    {!["entregue", "cancelado"].includes(p.status) && <p style={{ ...s.info, color: emAlerta(p) ? "#e57373" : "#888" }}>{emAlerta(p) ? "⏰" : "🕐"} Ha {diasNaEtapa(p)} dia(s) nesta etapa</p>}
                     {p.observacao && <p style={s.info}>📝 {p.observacao}</p>}
                     <p style={s.info}>🕐 {new Date(p.created_at).toLocaleDateString("pt-BR")}</p>
                     <div style={s.acoes}>
-                      {STATUS_LISTA.filter(st => st !== p.status && st !== "cancelado").map(st => (
-                        <button key={st} style={acao(STATUS_CORES[st])} onClick={() => mudarStatus(p.id, st)}>{st.charAt(0).toUpperCase() + st.slice(1)}</button>
-                      ))}
+                      {proxima(p.status) && <button style={acao(VERDE_CLARO)} onClick={() => mudarStatus(p.id, proxima(p.status)!)}>→ {nomeEtapa(proxima(p.status)!)}</button>}
+                      <select style={{ ...s.acao, background: FUNDO, color: "#888", border: `1px solid ${BORDA}` }} value={p.status} onChange={e => mudarStatus(p.id, e.target.value)}>
+                        {ETAPAS.map(e => <option key={e.id} value={e.id} style={{ background: FUNDO }}>{e.nome}</option>)}
+                      </select>
+                      {p.cliente_telefone && <button style={acao("#25d366")} onClick={() => cobrar(p)}>💬 WhatsApp</button>}
+                      {!["entregue", "cancelado"].includes(p.status) && <button style={acao(p.sinal_pago ? VERDE_CLARO : "#e0a030")} onClick={() => alternarSinal(p)}>{p.sinal_pago ? "✓ Sinal pago" : "Marcar sinal pago"}</button>}
+                      <button style={acao("#888")} onClick={() => editarCusto(p)}>Custo material</button>
                       {p.status !== "cancelado" && <button style={acao("#e0a030")} onClick={() => mudarStatus(p.id, "cancelado")}>Cancelar</button>}
                       <button style={acao(VERMELHO)} onClick={() => remover("pedidos", p.id, "Excluir este pedido?")}>Excluir</button>
                     </div>
@@ -408,9 +479,13 @@ export default function KairosApp() {
                   <div style={s.stat}><p style={s.statLabel}>Perdas total</p><p style={s.statValue}>{brl(perdasTotal)}</p></div>
                 </div>
                 <div style={s.card}>
-                  <p style={s.statLabel}>Receita menos perdas (mes)</p>
-                  <p style={{ ...s.statValue, fontSize: "24px", color: receitaMes - perdasMes >= 0 ? VERDE_CLARO : "#e57373" }}>{brl(receitaMes - perdasMes)}</p>
-                  <p style={{ ...s.itemSub, marginTop: "8px" }}>Ainda nao desconta o custo dos materiais de cada pedido.</p>
+                  <p style={s.statLabel}>Lucro do mes (receita - material - perdas)</p>
+                  <p style={{ ...s.statValue, fontSize: "24px", color: lucroMes >= 0 ? VERDE_CLARO : "#e57373" }}>{brl(lucroMes)}</p>
+                  <p style={{ ...s.itemSub, marginTop: "8px" }}>Material do mes: {brl(materialMes)}. Pedido sem custo de material informado conta como zero.</p>
+                </div>
+                <div style={s.stats}>
+                  <div style={s.stat}><p style={s.statLabel}>Ja recebido</p><p style={{ ...s.statValue, color: VERDE_CLARO }}>{brl(recebido)}</p></div>
+                  <div style={s.stat}><p style={s.statLabel}>A receber</p><p style={{ ...s.statValue, color: "#c8a96e" }}>{brl(receita - recebido)}</p></div>
                 </div>
                 <div style={s.card}>
                   <p style={{ ...s.tag, marginBottom: "12px" }}>Pedidos por status</p>
@@ -419,7 +494,7 @@ export default function KairosApp() {
                     return (
                       <div key={st} style={s.linha}>
                         <span style={{ color: "#ccc", fontFamily: "sans-serif", fontSize: "13px", textTransform: "capitalize" }}>
-                          <span style={{ display: "inline-block", width: "10px", height: "10px", borderRadius: "50%", background: STATUS_CORES[st], marginRight: "10px" }} />{st} ({lista.length})
+                          <span style={{ display: "inline-block", width: "10px", height: "10px", borderRadius: "50%", background: STATUS_CORES[st], marginRight: "10px" }} />{nomeEtapa(st)} ({lista.length})
                         </span>
                         <span style={{ color: STATUS_CORES[st], fontFamily: "sans-serif", fontSize: "13px", fontWeight: "700" }}>{brl(soma(lista.map(p => p.valor)))}</span>
                       </div>

@@ -26,7 +26,8 @@ const ABAS: [Aba, string][] = [["pedidos", "📦 Pedidos"], ["estoque", "🗃️
 
 const PEDIDO_VAZIO = { cliente_nome: "", cliente_telefone: "", produto: "", quantidade: "1", valor: "", observacao: "" };
 const ITEM_VAZIO = { produto: "", quantidade: "", preco_custo: "", preco_venda: "", estoque_minimo: "5" };
-const PERDA_VAZIA = { produto_id: "", quantidade: "1", motivo: MOTIVOS[0], observacao: "" };
+const MANUAL = "manual";
+const PERDA_VAZIA = { produto_id: "", nome: "", custo: "", quantidade: "1", motivo: MOTIVOS[0], observacao: "" };
 
 const VERDE = "#5b8a6b", VERDE_CLARO = "#7aaa8a", FUNDO = "#0d1a13", CARD = "#132018", BORDA = "#1e3028", VERMELHO = "#c0392b";
 const brl = (v: number) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v);
@@ -175,13 +176,19 @@ export default function KairosApp() {
   };
 
   const salvarPerda = () => {
-    const item = estoque.find(i => i.id === novaPerda.produto_id);
     const qtd = parseInt(novaPerda.quantidade);
-    if (!item || !qtd || qtd <= 0) { setErro("Escolha o produto e a quantidade."); return; }
-    if (qtd > item.quantidade) { setErro(`Voce tem so ${item.quantidade} un. de ${item.produto} no estoque.`); return; }
+    if (!qtd || qtd <= 0) { setErro("Informe a quantidade perdida."); return; }
+    const manual = novaPerda.produto_id === MANUAL;
+    const item = manual ? undefined : estoque.find(i => i.id === novaPerda.produto_id);
+    if (!manual && !item) { setErro("Escolha o produto."); return; }
+    if (manual && !novaPerda.nome.trim()) { setErro("Digite o nome do item."); return; }
+    if (item && qtd > item.quantidade) { setErro(`Voce tem so ${item.quantidade} un. de ${item.produto} no estoque.`); return; }
     salvar("perdas", {
-      produto_id: item.id, produto_nome: item.produto, quantidade: qtd, motivo: novaPerda.motivo,
-      custo_unitario: item.preco_custo, observacao: novaPerda.observacao || null,
+      produto_id: item ? item.id : null,
+      produto_nome: item ? item.produto : novaPerda.nome.trim(),
+      quantidade: qtd, motivo: novaPerda.motivo,
+      custo_unitario: item ? item.preco_custo : parseFloat(novaPerda.custo) || 0,
+      observacao: novaPerda.observacao || null,
     }, () => setNovaPerda(PERDA_VAZIA));
   };
 
@@ -347,9 +354,7 @@ export default function KairosApp() {
                   <div style={s.stat}><p style={s.statLabel}>Perdido no mes</p><p style={{ ...s.statValue, color: "#e57373" }}>{brl(perdasMes)}</p></div>
                   <div style={s.stat}><p style={s.statLabel}>Perdido no total</p><p style={s.statValue}>{brl(perdasTotal)}</p></div>
                 </div>
-                {estoque.length === 0 ? (
-                  <Vazio icone="🗃️" texto="Cadastre um produto no Estoque para registrar perdas." />
-                ) : (
+                {(
                   <>
                     {botaoNovo("perda", "+ Registrar perda")}
                     {form === "perda" && (
@@ -358,7 +363,14 @@ export default function KairosApp() {
                         <select style={s.input} value={novaPerda.produto_id} onChange={e => setNovaPerda({ ...novaPerda, produto_id: e.target.value })}>
                           <option value="" style={{ background: FUNDO }}>Escolha o produto</option>
                           {estoque.map(i => <option key={i.id} value={i.id} style={{ background: FUNDO }}>{i.produto} ({i.quantidade} un.)</option>)}
+                          <option value={MANUAL} style={{ background: FUNDO }}>✍️ Outro item (digitar)</option>
                         </select>
+                        {novaPerda.produto_id === MANUAL && (
+                          <>
+                            <Campo label="Nome do item" placeholder="Ex: papel de sublimacao" value={novaPerda.nome} onChange={e => setNovaPerda({ ...novaPerda, nome: e.target.value })} />
+                            <Campo label="Custo por unidade (R$)" type="number" placeholder="0.00" value={novaPerda.custo} onChange={e => setNovaPerda({ ...novaPerda, custo: e.target.value })} />
+                          </>
+                        )}
                         <Campo label="Quantidade perdida" type="number" value={novaPerda.quantidade} onChange={e => setNovaPerda({ ...novaPerda, quantidade: e.target.value })} />
                         <label style={s.label}>Motivo</label>
                         <select style={s.input} value={novaPerda.motivo} onChange={e => setNovaPerda({ ...novaPerda, motivo: e.target.value })}>
@@ -380,7 +392,7 @@ export default function KairosApp() {
                     {l.observacao && <p style={s.info}>📝 {l.observacao}</p>}
                     <p style={s.info}>🕐 {new Date(l.created_at).toLocaleDateString("pt-BR")}</p>
                     <div style={s.acoes}>
-                      <button style={acao(VERMELHO)} onClick={() => remover("perdas", l.id, "Excluir esta perda? As unidades voltam para o estoque.")}>Excluir</button>
+                      <button style={acao(VERMELHO)} onClick={() => remover("perdas", l.id, "Excluir esta perda? Se ela veio do estoque, as unidades voltam para ele.")}>Excluir</button>
                     </div>
                   </div>
                 ))}

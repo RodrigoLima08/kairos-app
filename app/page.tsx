@@ -15,8 +15,9 @@ interface Perda {
   id: string; produto_nome: string; quantidade: number; motivo: string;
   custo_unitario: number; observacao: string | null; created_at: string;
 }
-type Aba = "pedidos" | "estoque" | "perdas" | "financeiro";
-type Form = "pedido" | "estoque" | "perda" | null;
+interface ItemCatalogo { id: string; nome: string; descricao: string | null; preco: number | null; foto_url: string | null; ativo: boolean; }
+type Aba = "pedidos" | "estoque" | "perdas" | "catalogo" | "financeiro";
+type Form = "pedido" | "estoque" | "perda" | "produto" | null;
 
 // Etapas do pedido. "prazo" = dias parado na etapa ate virar alerta (troque aqui se quiser)
 const ETAPAS: { id: string; nome: string; cor: string; prazo?: number }[] = [
@@ -36,10 +37,26 @@ const proxima = (id: string) => { const n = ETAPAS[STATUS_LISTA.indexOf(id) + 1]
 const diasNaEtapa = (p: { status_desde: string | null; created_at: string }) =>
   Math.floor((Date.now() - new Date(p.status_desde || p.created_at).getTime()) / 86400000);
 const MOTIVOS = ["Erro de impressao", "Erro de sublimacao", "Arte errada", "Quebra no transporte", "Defeito do fornecedor", "Outro"];
-const ABAS: [Aba, string][] = [["pedidos", "📦 Pedidos"], ["estoque", "🗃️ Estoque"], ["perdas", "⚠️ Perdas"], ["financeiro", "💰 Financeiro"]];
+const ABAS: [Aba, string][] = [["pedidos", "📦 Pedidos"], ["estoque", "🗃️ Estoque"], ["perdas", "⚠️ Perdas"], ["catalogo", "🛍️ Catalogo"], ["financeiro", "💰 Financeiro"]];
 
 const PEDIDO_VAZIO = { cliente_nome: "", cliente_telefone: "", produto: "", quantidade: "1", valor: "", observacao: "", custo_material: "", data_entrega: "" };
 const ITEM_VAZIO = { produto: "", quantidade: "", preco_custo: "", preco_venda: "", estoque_minimo: "5" };
+const PRODUTO_VAZIO = { nome: "", descricao: "", preco: "" };
+// Reduz a foto do celular (lado maior = 1000px) para o catalogo carregar rapido
+const reduzirFoto = (file: File): Promise<Blob> => new Promise((ok, falha) => {
+  const img = new Image();
+  img.onload = () => {
+    const r = Math.min(1, 1000 / Math.max(img.width, img.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.width * r);
+    c.height = Math.round(img.height * r);
+    c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+    c.toBlob(b => (b ? ok(b) : falha(new Error("foto"))), "image/jpeg", 0.8);
+    URL.revokeObjectURL(img.src);
+  };
+  img.onerror = () => falha(new Error("foto"));
+  img.src = URL.createObjectURL(file);
+});
 const MANUAL = "manual";
 const PERDA_VAZIA = { produto_id: "", nome: "", custo: "", quantidade: "1", motivo: MOTIVOS[0], observacao: "" };
 
@@ -58,8 +75,8 @@ const s: { [key: string]: React.CSSProperties } = {
   title: { fontSize: "22px", fontWeight: "700", color: "#fff", margin: 0 },
   subtitle: { fontSize: "12px", color: VERDE_CLARO, margin: "2px 0 0", fontFamily: "sans-serif", fontStyle: "italic" },
   sair: { background: "transparent", border: `1px solid ${BORDA}`, color: "#888", borderRadius: "8px", padding: "8px 16px", fontSize: "12px", cursor: "pointer", fontFamily: "sans-serif" },
-  tabs: { display: "flex", gap: "6px", marginBottom: "24px" },
-  tab: { flex: 1, padding: "10px 4px", borderRadius: "10px", cursor: "pointer", fontSize: "11px", fontFamily: "sans-serif", fontWeight: "600" },
+  tabs: { display: "flex", gap: "6px", marginBottom: "24px", overflowX: "auto" },
+  tab: { flex: "0 0 auto", padding: "10px 12px", borderRadius: "10px", cursor: "pointer", fontSize: "12px", fontFamily: "sans-serif", fontWeight: "600", whiteSpace: "nowrap" },
   stats: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", marginBottom: "20px" },
   stat: { background: CARD, border: `2px solid ${BORDA}`, borderRadius: "12px", padding: "14px 12px", textAlign: "center" },
   statLabel: { fontSize: "10px", color: "#888", textTransform: "uppercase", letterSpacing: "1px", marginBottom: "6px", fontFamily: "sans-serif" },
@@ -107,6 +124,9 @@ export default function KairosApp() {
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
   const [estoque, setEstoque] = useState<Item[]>([]);
   const [perdas, setPerdas] = useState<Perda[]>([]);
+  const [catalogo, setCatalogo] = useState<ItemCatalogo[]>([]);
+  const [novoProduto, setNovoProduto] = useState(PRODUTO_VAZIO);
+  const [foto, setFoto] = useState<File | null>(null);
   const [filtro, setFiltro] = useState("todos");
 
   const [form, setForm] = useState<Form>(null);
@@ -125,14 +145,16 @@ export default function KairosApp() {
   useEffect(() => { if (logado) carregar(); }, [logado]);
 
   const carregar = async () => {
-    const [p, e, l] = await Promise.all([
+    const [p, e, l, c] = await Promise.all([
       supabase.from("pedidos").select("*").order("created_at", { ascending: false }),
       supabase.from("estoque").select("*").order("produto"),
       supabase.from("perdas").select("*").order("created_at", { ascending: false }),
+      supabase.from("catalogo").select("*").order("created_at", { ascending: false }),
     ]);
     setPedidos(p.data || []);
     setEstoque(e.data || []);
     setPerdas(l.data || []);
+    setCatalogo(c.data || []);
     setCarregando(false);
   };
 
@@ -147,7 +169,7 @@ export default function KairosApp() {
 
   const sair = async () => {
     await supabase.auth.signOut();
-    setPedidos([]); setEstoque([]); setPerdas([]);
+    setPedidos([]); setEstoque([]); setPerdas([]); setCatalogo([]);
     setLogin({ email: login.email, senha: "" });
     setCarregando(true);
   };
@@ -200,6 +222,51 @@ export default function KairosApp() {
     };
     const texto = textos[p.status] || `Oi ${nome}, tudo bem? Passando para falar do seu pedido (${p.produto}).`;
     window.open(`https://wa.me/${numero}?text=${encodeURIComponent(texto)}`, "_blank");
+  };
+
+  const salvarProduto = async () => {
+    if (!novoProduto.nome.trim()) { setErro("Digite o nome do produto."); return; }
+    setSalvando(true);
+    setErro("");
+    let foto_url: string | null = null;
+    if (foto) {
+      try {
+        const blob = await reduzirFoto(foto);
+        const caminho = `${Date.now()}.jpg`;
+        const { error } = await supabase.storage.from("produtos").upload(caminho, blob, { contentType: "image/jpeg" });
+        if (error) throw error;
+        foto_url = supabase.storage.from("produtos").getPublicUrl(caminho).data.publicUrl;
+      } catch {
+        setErro("Nao foi possivel enviar a foto. Tente outra imagem.");
+        setSalvando(false);
+        return;
+      }
+    }
+    const { error } = await supabase.from("catalogo").insert({
+      nome: novoProduto.nome.trim(), descricao: novoProduto.descricao.trim() || null,
+      preco: parseFloat(novoProduto.preco) || null, foto_url, ativo: true,
+    });
+    if (error) setErro("Nao foi possivel salvar. Tente de novo.");
+    else { setNovoProduto(PRODUTO_VAZIO); setFoto(null); setForm(null); await carregar(); }
+    setSalvando(false);
+  };
+
+  const alternarAtivo = async (c: ItemCatalogo) => {
+    await supabase.from("catalogo").update({ ativo: !c.ativo }).eq("id", c.id);
+    setCatalogo(prev => prev.map(x => (x.id === c.id ? { ...x, ativo: !c.ativo } : x)));
+  };
+
+  const removerProduto = async (c: ItemCatalogo) => {
+    if (!confirm("Excluir este produto do catalogo?")) return;
+    await supabase.from("catalogo").delete().eq("id", c.id);
+    const caminho = c.foto_url?.split("/produtos/")[1];
+    if (caminho) await supabase.storage.from("produtos").remove([caminho]);
+    await carregar();
+  };
+
+  const copiarLink = async () => {
+    try { await navigator.clipboard.writeText(`${window.location.origin}/catalogo`); alert("Link copiado!"); }
+    catch { alert("Nao deu para copiar. Selecione o link escrito na tela."); }
   };
 
   const salvarPedido = () => {
@@ -416,6 +483,49 @@ export default function KairosApp() {
                     </div>
                   );
                 })}
+              </div>
+            )}
+
+            {aba === "catalogo" && (
+              <div>
+                <div style={s.stats}>
+                  <div style={s.stat}><p style={s.statLabel}>No catalogo</p><p style={s.statValue}>{catalogo.filter(c => c.ativo).length}</p></div>
+                  <div style={s.stat}><p style={s.statLabel}>Ocultos</p><p style={s.statValue}>{catalogo.filter(c => !c.ativo).length}</p></div>
+                </div>
+                <div style={s.card}>
+                  <p style={s.statLabel}>Link para colocar no Instagram</p>
+                  <p style={{ ...s.info, wordBreak: "break-all" }}>{typeof window !== "undefined" ? `${window.location.origin}/catalogo` : "/catalogo"}</p>
+                  <div style={s.acoes}>
+                    <button style={acao(VERDE_CLARO)} onClick={() => window.open("/catalogo", "_blank")}>Abrir catalogo</button>
+                    <button style={acao("#888")} onClick={copiarLink}>Copiar link</button>
+                  </div>
+                </div>
+                {botaoNovo("produto", "+ Novo produto")}
+                {form === "produto" && (
+                  <div style={s.card}>
+                    <Campo label="Nome do produto" placeholder="Ex: Caneca personalizada" value={novoProduto.nome} onChange={e => setNovoProduto({ ...novoProduto, nome: e.target.value })} />
+                    <Campo label="Descricao" placeholder="Ex: ceramica 325ml, arte exclusiva" value={novoProduto.descricao} onChange={e => setNovoProduto({ ...novoProduto, descricao: e.target.value })} />
+                    <Campo label="Preco (R$) - opcional" type="number" placeholder="0.00" value={novoProduto.preco} onChange={e => setNovoProduto({ ...novoProduto, preco: e.target.value })} />
+                    <label style={s.label}>Foto</label>
+                    <input style={s.input} type="file" accept="image/*" onChange={e => setFoto(e.target.files?.[0] || null)} />
+                    {botaoSalvar("Salvar no catalogo", salvarProduto)}
+                  </div>
+                )}
+                {catalogo.length === 0 ? <Vazio icone="🛍️" texto="Nenhum produto no catalogo." /> : catalogo.map(c => (
+                  <div key={c.id} style={{ ...s.item, opacity: c.ativo ? 1 : 0.6 }}>
+                    {c.foto_url && <img src={c.foto_url} alt={c.nome} style={{ width: "100%", height: "160px", objectFit: "cover", borderRadius: "10px", marginBottom: "10px" }} />}
+                    <div style={s.itemHead}>
+                      <p style={s.itemTitle}>{c.nome}</p>
+                      <span style={badge(c.ativo ? VERDE_CLARO : "#888")}>{c.ativo ? "No catalogo" : "Oculto"}</span>
+                    </div>
+                    {c.descricao && <p style={s.info}>{c.descricao}</p>}
+                    <p style={s.info}>💰 {c.preco ? brl(c.preco) : "Sem preco (aparece como consulte)"}</p>
+                    <div style={s.acoes}>
+                      <button style={acao(VERDE_CLARO)} onClick={() => alternarAtivo(c)}>{c.ativo ? "Ocultar" : "Mostrar"}</button>
+                      <button style={acao(VERMELHO)} onClick={() => removerProduto(c)}>Excluir</button>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
 

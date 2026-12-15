@@ -5,7 +5,7 @@ import { supabase } from "../../lib/supabase";
 
 interface Produto { id: string; nome: string; descricao: string | null; preco: number | null; foto_url: string | null; }
 
-const WHATSAPP = "5551993717634";
+const WHATSAPP = "5551993622930";
 const VERDE = "#4a7358", VERDE_CLARO = "#7d9a86", FUNDO = "#e9ecdf", CARD = "#f7f8f2", BORDA = "#d3d9c6";
 
 const brl = (v: number) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v);
